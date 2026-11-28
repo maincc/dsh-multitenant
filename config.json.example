@@ -86,6 +86,7 @@
   },
   "docker": {
     "image": "dsh-multitenant:latest",
+    "tenantSubnet": "172.30.77.0/24",
     "basePort": 40000,
     "maxPort": 40099,
     "internalBasePort": 40100,

@@ -172,6 +172,21 @@ const CREDENTIALS_BASENAME = '.credentials.yaml'
  * @param {string} text 诊断文本（containerDiagnostics 的输出）
  * @returns {boolean}
  */
+/**
+ * webserver host 形态与镜像 schema 的错配判据（B 案配套，export 供单测）：
+ *  - 'legacy'  ：patch 烘了静态 IP 但镜像是旧 schema（只认字面量 127.0.0.1|0.0.0.0）
+ *                → 应回落 0.0.0.0 旧形
+ *  - 'wildcard'：patch 是 0.0.0.0 但镜像已禁 wildcard（只认本机具体地址）
+ *                → 应升级静态 IP
+ * 两条报错都来自 dsh-host-webserver 自己的校验输出，按原话特征匹配。
+ */
+export function classifyHostSchemaMismatch(text) {
+  const s = String(text || '')
+  if (/expected\s+"127\.0\.0\.1"\s*\|\s*"0\.0\.0\.0"/.test(s)) return 'legacy'
+  if (/unspecified \(wildcard\) address/.test(s)) return 'wildcard'
+  return null
+}
+
 function isCredentialsCorruption(text) {
   const s = String(text || '')
   if (!s.includes(CREDENTIALS_BASENAME)) return false
@@ -238,7 +253,8 @@ export class UserService {
           current = null
         }
       }
-      const next = this.tenantPatch(portForPatch)
+      const hostIp = await this._tenantPatchHostIp(address, portForPatch)
+      const next = this.tenantPatch(portForPatch, hostIp)
       if (next !== current) {
         mkdirSync(patchesDir(), { recursive: true })
         writeFileSync(patchFile, next)
@@ -250,8 +266,8 @@ export class UserService {
       }
     }
 
-    // 重启容器
-    await dockerService.restartContainer(name)
+    // 重启容器（B 案 retack 已收口进 dockerService.restartContainer 底层）
+    await dockerService.restartContainer(name, portForPatch)
 
     // 等待容器就绪（实际宿主映射 = 内部回环端口）
     const internalPort = await dockerService.publishedPort(name)
@@ -351,7 +367,8 @@ export class UserService {
       if (port == null) continue
 
       const patchFile = join(patchesDir(), `swtc-${address}.yml`)
-      const next = this.tenantPatch(port)
+      const hostIp = await this._tenantPatchHostIp(address, port)
+      const next = this.tenantPatch(port, hostIp)
       let current = null
       try {
         current = readFileSync(patchFile, 'utf8')
@@ -718,7 +735,7 @@ export class UserService {
     const info = await dockerService.containerInfo(name)
     if (info.exists) {
       if (info.status !== 'running') {
-        await dockerService.startContainer(name)
+        await dockerService.startContainer(name, this.state.swtcUsers?.[address]?.port ?? null)
         // 等待容器完全启动
         await new Promise((r) => setTimeout(r, 3000))
       }
@@ -729,7 +746,7 @@ export class UserService {
       // 如果端口映射丢失，尝试重启容器
       if (internalPort === null) {
         console.warn(`[user] Container ${name} has no port mapping, restarting...`)
-        await dockerService.restartContainer(name)
+        await dockerService.restartContainer(name, this.state.swtcUsers?.[address]?.port ?? null)
         await new Promise((r) => setTimeout(r, 5000))
         internalPort = await dockerService.publishedPort(name)
       }
@@ -858,11 +875,20 @@ export class UserService {
       }
 
       const patchFile = join(patchesDir(), `swtc-${address}.yml`)
-      writeFileSync(patchFile, this.tenantPatch(port)) // patch 里 trustedHosts 用对外端口
+      // B 案：webserver.host=受管静态 IP（与 createContainer --ip 同源）；
+      // 拿不到段=降级旧形，新版 DSH 镜像会拒启——告警要响（判例：静默半死最难查）
+      const hostIp = await this._tenantPatchHostIp(address, port)
+      if (!hostIp)
+        console.warn(
+          `[create] ${address} 受管租户网段不可得，webserver.host 落回 0.0.0.0——` +
+            '新版 DSH（拒绑 wildcard 的镜像）将启动失败，请检查 dsh-tenant-net 状态',
+        )
+      writeFileSync(patchFile, this.tenantPatch(port, hostIp)) // patch 里 trustedHosts 用对外端口
 
       try {
         await dockerService.createContainer(name, internalPort, volume, patchFile, limits, {
           image,
+          ip: hostIp,
         })
         // 换容器是"代际事件"：记入 rebuildEpoch，网关雷达据此让旧页面自愈
         if (this.state.swtcUsers[address]) this.state.swtcUsers[address].rebuildEpoch = Date.now()
@@ -882,7 +908,7 @@ export class UserService {
           const info2 = await dockerService.containerInfo(name)
           if (info2.exists) {
             if (info2.status !== 'running') {
-              await dockerService.startContainer(name)
+              await dockerService.startContainer(name, port)
             }
             const p2 = await dockerService.publishedPort(name)
             if (p2 !== null) {
@@ -1184,8 +1210,52 @@ export class UserService {
    *
    * @returns {Promise<{ready:boolean, quarantined:string|null, diagnostics:string}>}
    */
+  /**
+   * 该租户 patch 该用哪种 host：mode='legacy'（旧 schema 镜像）→ null（0.0.0.0）；
+   * 其余（未记/新镜像）→ 受管静态 IP（拿不到段也落 null，即旧形+创建链告警）。
+   */
+  async _tenantPatchHostIp(address, port) {
+    if (this.state.swtcUsers?.[address]?.patchHostMode === 'legacy') return null
+    return (await dockerService.tenantStaticIp?.(port)) ?? null
+  }
+
   async _healStartupFailure(address, name, internalPort) {
     const diagnostics = await dockerService.containerDiagnostics(name)
+
+    // B 案翻转：host 形态与镜像 schema 错配 → 按报错原话换形重写 patch，重启一次。
+    // 单次 finalize 只自愈一次（沿用凭据分支同款预算），跨启动幂等（形已对则不再命中）。
+    const hostIssue = classifyHostSchemaMismatch(diagnostics)
+    if (hostIssue) {
+      const port = this.state.swtcUsers?.[address]?.port ?? null
+      if (port != null) {
+        const wantLegacy = hostIssue === 'legacy'
+        const hostIp = wantLegacy ? null : ((await dockerService.tenantStaticIp?.(port)) ?? null)
+        const patchFile = join(patchesDir(), `swtc-${address}.yml`)
+        try {
+          const next = this.tenantPatch(port, hostIp)
+          if (readFileSync(patchFile, 'utf8') !== next) writeFileSync(patchFile, next)
+          this.state.swtcUsers[address] = {
+            ...(this.state.swtcUsers[address] ?? {}),
+            patchHostMode: wantLegacy ? 'legacy' : null,
+          }
+          console.warn(
+            `[heal] ${address} webserver host 形态翻转 → ${wantLegacy ? '0.0.0.0（旧 schema 镜像）' : hostIp || '0.0.0.0（段不可得）'}，重启重试`,
+          )
+          await dockerService.startContainer(name, port)
+          const ready = await dockerService.waitReady(internalPort, undefined, {
+            containerName: name,
+          })
+          return { ready, quarantined: null, diagnostics }
+        } catch (err) {
+          return {
+            ready: false,
+            quarantined: null,
+            diagnostics: `${diagnostics}\nhost 翻转重试失败: ${err.message}`,
+          }
+        }
+      }
+    }
+
     if (!isCredentialsCorruption(diagnostics)) {
       return { ready: false, quarantined: null, diagnostics }
     }
@@ -1214,7 +1284,7 @@ export class UserService {
     }
 
     try {
-      await dockerService.startContainer(name)
+      await dockerService.startContainer(name, this.state.swtcUsers?.[address]?.port ?? null)
     } catch (err) {
       return {
         ready: false,
@@ -1747,7 +1817,7 @@ export class UserService {
     // tier 不写（update 可能失败，写新值会与容器实况不符——下次升级重试）
     try {
       await dockerService.updateContainer(name, limits)
-      await dockerService.startContainer(name)
+      await dockerService.startContainer(name, this.state.swtcUsers?.[address]?.port ?? null)
     } catch (err) {
       const u = this.state.swtcUsers?.[address]
       if (u && u.containerStatus !== 'destroyed') {
@@ -1940,7 +2010,14 @@ export class UserService {
   /**
    * 生成租户 cordis patch 内容
    */
-  tenantPatch(port) {
+  /**
+   * 租户 patch（webserver 绑定 + trustedHosts）——**当前配置的纯函数**。
+   * hostIp（B 案，2026-11-27）：新版容器内 DSH 拒绑 0.0.0.0（wildcard 安全护栏），
+   * 由 dockerService.tenantStaticIp(port) 与 createContainer --ip 同源派生；
+   * null=受管网不可得（建网降级/老环境），落回旧形并告警——新版镜像届时起不来
+   * 属显式已知态，比静默错烘好。
+   */
+  tenantPatch(port, hostIp = null) {
     const PUBLIC_TRUST = (process.env.PUBLIC_TRUST || '')
       .split(',')
       .map((s) => s.trim())
@@ -1964,7 +2041,7 @@ export class UserService {
       `# Generated by dsh-multitenant entry server for tenant ${port}.\n` +
       `- id: webserver\n` +
       `  config:\n` +
-      `    host: '0.0.0.0'\n` +
+      `    host: '${hostIp || '0.0.0.0'}'\n` +
       `    port: 3080\n` +
       `- id: web-runtime\n` +
       `  config:\n` +

@@ -102,6 +102,11 @@ const DEFAULTS = {
   },
   docker: {
     image: 'dsh-multitenant:latest',
+    // 租户受管子网（B 案，2026-11-27）：新版容器内 DSH 拒绑 0.0.0.0，webserver 必须
+    // 绑具体 IP。建 dsh-tenant-net 时显式声明本段（与既有网络冲突则自动退让派段），
+    // 容器静态 IP = 段基址 + 10 + (对外端口 - basePort)，patch/--ip 同源派生。
+    // tenantSubnet: 期望网段（''=完全交给 daemon，静态 IP 随之禁用回旧形）。
+    tenantSubnet: '172.30.77.0/24',
     basePort: 31000,
     maxPort: 65535,
     // 双端口段配对模式（2026-11-14，同日去重：原 publicBasePort/publicMaxPort

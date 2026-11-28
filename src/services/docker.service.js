@@ -30,6 +30,30 @@ const STARTUP_TIMEOUT_MS = Number(process.env.STARTUP_TIMEOUT_MS || CONFIG.docke
  */
 const TENANT_NETWORK =
   process.env.DSH_TENANT_NETWORK || CONFIG.docker.tenantNetwork || 'dsh-tenant-net'
+/**
+ * 租户受管子网（B 案，2026-11-27）：新版容器内 DSH 的 webserver 护栏拒绝绑定
+ * 0.0.0.0（wildcard=把 RCE 面铺满所有网卡，dsh-host-webserver 硬校验）。租户
+ * web 必须绑**具体 IP**，而 patch 又要在容器启动前烘好——确定性 IP 是唯一
+ * 不依赖运行时观测的解：建网时显式声明网段，容器 IP=网段基址+10+(对外口-basePort)。
+ * 存量网络段不同不强迁（tenantStaticIp 以 inspect 到的实际网段派生，退让一致）。
+ */
+const TENANT_SUBNET =
+  process.env.DSH_TENANT_SUBNET || CONFIG.docker.tenantSubnet || '172.30.77.0/24'
+
+/** cidr + 主机偏移 → 点分 IP（越界/非法形 → null） */
+export function tenantIpFromSubnet(cidr, offset) {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(cidr || '').trim())
+  if (!m || !Number.isInteger(offset) || offset < 2) return null
+  const oct = m[1].split('.').map(Number)
+  if (oct.some((o) => o > 255)) return null
+  const bits = Number(m[2])
+  if (bits < 16 || bits > 30) return null
+  const netInt = ((oct[0] << 24) | (oct[1] << 16) | (oct[2] << 8) | oct[3]) >>> 0
+  const hostBits = 32 - bits
+  if (offset >= 2 ** hostBits - 1) return null
+  const ip = netInt + offset
+  return [(ip >>> 24) & 255, (ip >>> 16) & 255, (ip >>> 8) & 255, ip & 255].join('.')
+}
 let _tenantNetDisabled = false
 let _tenantNet = null // Promise<void>：幂等建网，进程内只探测/创建一次
 
@@ -119,15 +143,29 @@ function ensureTenantNetwork() {
   if (!_tenantNet) {
     _tenantNet = (async () => {
       try {
-        await sh('docker', [
-          'network',
-          'create',
-          '-o',
-          'com.docker.network.bridge.enable_icc=false',
-          '--label',
-          'dsh-managed=1',
-          TENANT_NETWORK,
-        ])
+        const netCreate = (extra) =>
+          sh('docker', [
+            'network',
+            'create',
+            ...extra,
+            '-o',
+            'com.docker.network.bridge.enable_icc=false',
+            '--label',
+            'dsh-managed=1',
+            TENANT_NETWORK,
+          ])
+        const gw = tenantIpFromSubnet(TENANT_SUBNET, 1)
+        try {
+          await netCreate(gw ? ['--subnet', TENANT_SUBNET, '--gateway', gw] : [])
+        } catch (err) {
+          // 受管网段与既有网络冲突（老环境占了同段）→ 退让 daemon 自动派段；
+          // tenantStaticIp 随后按 inspect 到的实际段派生，静态映射语义不破
+          if (!/overlap|conflict|pool|subnet/i.test(String(err && err.message))) throw err
+          await netCreate([])
+          console.warn(
+            `[docker] 受管网段 ${TENANT_SUBNET} 与既有网络冲突，自动派段继续（静态 IP 按实际段派生）`,
+          )
+        }
         _tenantNetDisabled = false
         console.log(`[docker] 租户隔离网络已建立：${TENANT_NETWORK}（icc=false）`)
       } catch (err) {
@@ -590,6 +628,9 @@ export class DockerService {
       // icc=false 隔离网（详见 TENANT_NETWORK 注释）；建网失败降级时不带，
       // 由 ensureTenantNetwork 的错误日志兜底可见性
       ...(_tenantNetDisabled ? [] : ['--network', TENANT_NETWORK]),
+      // 静态 IP（B 案）：与 tenantPatch 烘的 webserver.host 同源派生，二者必须
+      // 同值——patch 说绑 172.30.77.12 而 run 没钉 --ip=DHCP 到了别的号=bind 失败
+      ...(!_tenantNetDisabled && opts.ip ? ['--ip', opts.ip] : []),
       '--restart',
       'unless-stopped',
       // 安全参数组说明见"安全参数组"注释块：strict = SYS_ADMIN 保留 +
@@ -711,14 +752,88 @@ export class DockerService {
    * 保留两个名字只为调用方语义——"把停着的捞起来" vs "把跑着的重启"，
    * 实现单源于此，行为零变化（`docker start` 不恢复端口映射的老坑仍在注释里）。
    */
-  async startContainer(name) {
-    await this.restartContainer(name)
+  async startContainer(name, port = null) {
+    await this.restartContainer(name, port)
   }
 
   /**
    * 重启容器
    */
-  async restartContainer(name) {
+  /**
+   * 该对外端口对应的租户静态 IP（B 案）。inspect 实际网段（缓存）后纯数学派生；
+   * 网络降级/查不到段/端口越界 → null（调用方落回旧形 '0.0.0.0' 并自行告警）。
+   */
+  async tenantStaticIp(port) {
+    const base = Number(CONFIG.docker.basePort) || 31000
+    if (!Number.isInteger(port) || port < base) return null
+    const offset = 10 + (port - base)
+    if (offset > 250) return null
+    if (this._tenantSubnet === undefined) this._tenantSubnet = null
+    if (!this._tenantSubnet) {
+      if (_tenantNetDisabled) return null
+      try {
+        const out = await sh('docker', [
+          'network',
+          'inspect',
+          '-f',
+          '{{(index .IPAM.Config 0).Subnet}}',
+          TENANT_NETWORK,
+        ])
+        this._tenantSubnet = String(out || '').trim() || null
+      } catch {
+        this._tenantSubnet = null
+      }
+    }
+    return this._tenantSubnet ? tenantIpFromSubnet(this._tenantSubnet, offset) : null
+  }
+
+  /**
+   * 把存量容器的租户网 IP 重钉到静态值（B 案收敛步）：IP 已对 → no-op；
+   * 已在网但号不对（历史 DHCP 容器）→ disconnect+connect --ip 重挂。
+   * 只动租户网/默认 bridge，host/none/他网不冒动。失败 warn 返回 failed，
+   * 由调用方决定告警（重启链里下次重启自然重试）。
+   */
+  async retrackTenantIp(name, ip) {
+    if (!ip || _tenantNetDisabled) return 'skip'
+    try {
+      const out = await sh('docker', [
+        'inspect',
+        '--format',
+        '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.IPAddress}} {{end}}',
+        name,
+      ])
+      const entries = String(out || '')
+        .split(/\s+/)
+        .filter(Boolean)
+      const cur = entries.find((x) => x.startsWith(TENANT_NETWORK + '='))
+      if (cur && cur.split('=')[1] === ip) return 'ok'
+      for (const e of entries) {
+        const net = e.split('=')[0]
+        if (!net || net === TENANT_NETWORK || net === 'host' || net === 'none') continue
+        try {
+          await sh('docker', ['network', 'disconnect', net, name])
+        } catch {}
+      }
+      if (cur) await sh('docker', ['network', 'disconnect', TENANT_NETWORK, name])
+      await sh('docker', ['network', 'connect', '--ip', ip, TENANT_NETWORK, name])
+      console.log(`[docker] ${name} 重钉静态 IP：${ip}`)
+      return 'retacked'
+    } catch (err) {
+      console.warn(
+        `[docker] ${name} 重钉静态 IP ${ip} 失败（下次重启重试）:`,
+        String(err && err.message).slice(0, 160),
+      )
+      return 'failed'
+    }
+  }
+
+  async restartContainer(name, port = null) {
+    // B 案收口点：凡重启/重启动作，先把租户网 IP 钉到与 patch 同源的静态值
+    // （startContainer 走本方法，一处收编两条路；IP 已对则 no-op）
+    if (port) {
+      const ip = await this.tenantStaticIp(port)
+      if (ip) await this.retrackTenantIp(name, ip)
+    }
     await sh('docker', ['restart', name])
   }
 

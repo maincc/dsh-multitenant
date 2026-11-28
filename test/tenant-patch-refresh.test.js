@@ -39,6 +39,9 @@ vi.mock('../src/services/docker.service.js', () => ({
     publishedPort: vi.fn(),
     waitReady: vi.fn(),
     imageCapability: vi.fn(),
+    // B 案：静态 IP 派生与启动诊断（heal 翻转用例依赖）
+    tenantStaticIp: vi.fn(),
+    containerDiagnostics: vi.fn(),
   },
 }))
 
@@ -85,6 +88,9 @@ beforeEach(() => {
   dockerService.updateContainer.mockResolvedValue(undefined)
   dockerService.waitReady.mockResolvedValue(true)
   dockerService.imageCapability.mockResolvedValue({ requiresToken: false })
+  dockerService.tenantStaticIp.mockImplementation(async (port) =>
+    port == null ? null : `172.21.0.${10 + (port - 31000)}`,
+  )
   userService.state = { swtcUsers: { [ADDR]: { port: PORT, internalPort: 45377 } } }
   setPatchDirForTest(dir)
 })
@@ -293,7 +299,8 @@ describe('restartContainer：容器已不存在的漂移场景', () => {
     const spy = vi.spyOn(userService, 'ensureContainer')
     await userService.restartContainer(ADDR)
 
-    expect(dockerService.restartContainer).toHaveBeenCalledWith(NAME)
+    // B 案契约：重启必须透传 port（底层靠它派生静态 IP 重钉）
+    expect(dockerService.restartContainer).toHaveBeenCalledWith(NAME, PORT)
     expect(spy).not.toHaveBeenCalled()
     // 重启路径也要补建会话工作目录（同 finalizeTenant）
     expect(dockerService.ensureDshWorkspace).toHaveBeenCalledWith(NAME)
@@ -389,7 +396,8 @@ describe('restartContainer：凭据文件损坏时自愈', () => {
     expect(res).toMatchObject({ ok: true })
     expect(quarantine).toHaveBeenCalledWith(`dsh-data-swtc-${ADDR}`, '.credentials.yaml')
     // 隔离后必须真再启一次，并用第二次探测确认就绪
-    expect(dockerService.startContainer).toHaveBeenCalledWith(NAME)
+    // B 案契约：自愈重启同样透传 port
+    expect(dockerService.startContainer).toHaveBeenCalledWith(NAME, PORT)
     expect(dockerService.waitReady).toHaveBeenCalledTimes(2)
     expect(userService.state.swtcUsers[ADDR].credentialsQuarantinedAt).toBeTypeOf('number')
   })
@@ -470,5 +478,60 @@ describe('reset/destroy 失败中止（fail-closed 回归位）', () => {
     expect(out.volume).toMatch(/^failed: permission denied/) // 不再是无声的 kept/deleted
     expect(userService.state.swtcUsers[ADDR]).toBeUndefined() // 记录清理是销毁主目的，继续
     spy.mockRestore()
+  })
+})
+
+describe('B 案 host 形态：模式尊重与错配翻转（新版拒 wildcard/旧版拒 IP）', () => {
+  const LEGACY_DIAG =
+    'dsh: startup failed: 2 required plugins did not activate\n' +
+    '    ValidationError: invalid config:\n' +
+    '      - $.host expected "127.0.0.1" | "0.0.0.0" but got "172.21.0.26" (at host)'
+  const WILDCARD_DIAG =
+    'dsh: startup failed: 2 required plugins did not activate\n' +
+    '    Error: webserver: host "0.0.0.0" is an unspecified (wildcard) address, which is not supported'
+
+  it('classify 判据：两报错原话各自命中，杂错不误伤', async () => {
+    const { classifyHostSchemaMismatch } = await import('../src/services/user.service.js')
+    expect(classifyHostSchemaMismatch(LEGACY_DIAG)).toBe('legacy')
+    expect(classifyHostSchemaMismatch(WILDCARD_DIAG)).toBe('wildcard')
+    expect(classifyHostSchemaMismatch('OOM killed')).toBeNull()
+    expect(classifyHostSchemaMismatch('')).toBeNull()
+  })
+
+  it('patchHostMode=legacy → 同步链无视可用静态段，烘 0.0.0.0（防乒乓）', async () => {
+    userService.state.swtcUsers[ADDR].patchHostMode = 'legacy'
+    writeFileSync(
+      join(dir, `swtc-${ADDR}.yml`),
+      "# Generated\n- id: webserver\n  config:\n    host: '172.21.0.26'\n    port: 3080\n",
+    )
+    dockerService.containerInfo.mockResolvedValue({ exists: true, status: 'exited' })
+    const res = await userService.syncTenantPatches()
+    expect(res.refreshed).toEqual([ADDR])
+    const after = readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')
+    expect(after).toContain("host: '0.0.0.0'")
+    expect(after).not.toContain('172.21.0.26')
+  })
+
+  it('heal 翻转·旧 schema：legacy 报错 → patch 回落 0.0.0.0 + 记 mode + 重启一次', async () => {
+    writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, '172.21.0.26'))
+    dockerService.containerDiagnostics.mockResolvedValue(LEGACY_DIAG)
+    dockerService.waitReady.mockResolvedValue(true)
+    const r = await userService._healStartupFailure(ADDR, NAME, 45377)
+    expect(r.ready).toBe(true)
+    expect(readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')).toContain("host: '0.0.0.0'")
+    expect(userService.state.swtcUsers[ADDR].patchHostMode).toBe('legacy')
+    expect(dockerService.startContainer).toHaveBeenCalledWith(NAME, PORT)
+  })
+
+  it('heal 翻转·wildcard 禁令：报错指回具体地址 → patch 升静态 IP + 清 mode', async () => {
+    writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, null))
+    userService.state.swtcUsers[ADDR].patchHostMode = 'legacy'
+    dockerService.containerDiagnostics.mockResolvedValue(WILDCARD_DIAG)
+    dockerService.waitReady.mockResolvedValue(true)
+    const r = await userService._healStartupFailure(ADDR, NAME, 45377)
+    expect(r.ready).toBe(true)
+    // PORT=31016 → 10+16=26 → 172.21.0.26（mock 派生实现）
+    expect(readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')).toContain("host: '172.21.0.26'")
+    expect(userService.state.swtcUsers[ADDR].patchHostMode).toBeNull()
   })
 })

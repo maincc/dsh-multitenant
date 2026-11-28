@@ -375,7 +375,8 @@ describe('finalizeTenant：凭据文件损坏时的自愈', () => {
 
     expect(result).toBe(PORT)
     expect(quarantine).toHaveBeenCalledWith(`dsh-data-swtc-${ADDR}`, '.credentials.yaml')
-    expect(start).toHaveBeenCalledWith(NAME)
+    // B 案契约：启动必须透传 port（底层靠它派生静态 IP 重钉）——断言比旧形更严
+    expect(start).toHaveBeenCalledWith(NAME, PORT)
     // 自愈成功 → 不能回滚删容器
     expect(dockerService.removeContainer).not.toHaveBeenCalled()
     expect(userService.state.swtcUsers[ADDR].containerStatus).toBe('running')
