@@ -34,6 +34,13 @@ export const USER_OWNED_FIELDS = [
   'versionChangedAt',
   'usageStartedAt', // 计量表针（P7：结算先清针再累计，随整存盘单事务原子落库）
   'pinnedImage',
+  // heal 记账字段（2026-11-28 补）：曾在白名单外被 $unset 抹掉——patchHostMode
+  // 丢失=同步链把翻转过的 0.0.0.0 patch 又烘回静态 IP，容器 crash 后 heal 再翻，
+  // 服务每重启一轮乒乓一次（实录：连续两轮 [heal] 翻转日志）；隔离痕迹丢失=
+  // 界面不再提示"模型配置需重填"。
+  'patchHostMode',
+  'credentialsQuarantinedAt',
+  'credentialsQuarantinedPath',
 ]
 
 const DEFAULT_STATE = () => ({

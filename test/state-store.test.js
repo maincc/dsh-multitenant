@@ -18,6 +18,8 @@ const fixtureState = () => ({
       tier: 1,
       usageStartedAt: 123,
       pinnedImage: 'img:1',
+      // heal 记账（2026-11-28 乒乓判例入册：曾漏出 USER_OWNED_FIELDS，$unset 抹掉）
+      patchHostMode: 'legacy',
     },
     jb: { port: 31002, containerStatus: 'stopped', pinnedImage: 'img:jb' },
   },
@@ -49,6 +51,7 @@ describe('A 组·json 透传合同（无 DB 恒跑）', () => {
     // 缓存往 user 写的标记字段——漏一个，重启水合就丢、下次存盘还 $unset
     expect(USER_OWNED_FIELDS).toContain('usageStartedAt')
     expect(USER_OWNED_FIELDS).toContain('pinnedImage')
+    expect(USER_OWNED_FIELDS).toContain('patchHostMode') // 2026-11-28 翻转乒乓判例
   })
 })
 
@@ -93,6 +96,7 @@ describe('B 组·mongodb 扇出', () => {
       tier: 1,
       usageStartedAt: 123,
       pinnedImage: 'img:1',
+      patchHostMode: 'legacy',
     })
     expect(back.swtcUsers.jb.pinnedImage).toBe('img:jb')
     expect(back.nextPort).toBe(31003)
