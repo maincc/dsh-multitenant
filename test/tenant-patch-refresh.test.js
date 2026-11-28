@@ -481,6 +481,37 @@ describe('reset/destroy 失败中止（fail-closed 回归位）', () => {
   })
 })
 
+describe('重启链对外口记账残缺的领号回归（2026-11-28 authentication required 事故）', () => {
+  it('port 字段丢失 → findFreePublicPort 重新领号，回环口永不入 port 账', async () => {
+    delete userService.state.swtcUsers[ADDR].port
+    const freeSpy = vi.spyOn(userService, 'findFreePublicPort').mockResolvedValue(31020)
+    try {
+      await userService.restartContainer(ADDR)
+      // publishedPort mock 返 45377（回环口）——旧 `?? internalPort` 兜底会把
+      // 45377 写成对外口，UI 直链裸容器绕过网关代激活 = 本次事故本体
+      expect(userService.state.swtcUsers[ADDR].port).toBe(31020)
+      expect(userService.state.swtcUsers[ADDR].port).not.toBe(45377)
+      expect(userService.state.swtcUsers[ADDR].internalPort).toBe(45377)
+      expect(freeSpy).toHaveBeenCalledWith(null, ADDR, 45377)
+    } finally {
+      freeSpy.mockRestore()
+    }
+  })
+
+  it('port==回环映射口（宽段部署 65535 兜不住的历史污染型）→ 重新领号', async () => {
+    // 本机实况：basePort..maxPort=31000..65535，49256 也在"段内"——越界滤网
+    // 在宽段形失灵，真污染签名是「对外口=映射口」两个命名空间撞车
+    userService.state.swtcUsers[ADDR].port = 45377
+    const freeSpy = vi.spyOn(userService, 'findFreePublicPort').mockResolvedValue(31021)
+    try {
+      await userService.restartContainer(ADDR)
+      expect(userService.state.swtcUsers[ADDR].port).toBe(31021)
+    } finally {
+      freeSpy.mockRestore()
+    }
+  })
+})
+
 describe('B 案 host 形态：模式尊重与错配翻转（新版拒 wildcard/旧版拒 IP）', () => {
   const LEGACY_DIAG =
     'dsh: startup failed: 2 required plugins did not activate\n' +

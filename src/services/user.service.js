@@ -275,9 +275,22 @@ export class UserService {
       throw new Error(`Container ${name} has no port mapping after restart`)
     }
 
-    // 更新状态
+    // 更新状态。对外口只认「记账值且InRange」——旧兜底 `?? internalPort` 把
+    // 回环映射口当对外口写账（2026-11-28 实录：heal 翻转震荡期 port 字段丢失，
+    // 49256 顶了 31000，UI 给出的链接直连 docker -p 裸容器、绕过网关代激活，
+    // 用户撞见 "dsh web authentication required"）。记账残缺 → findFreePublicPort
+    // 重新领号，回环口永不入账。
     if (!this.state.swtcUsers) this.state.swtcUsers = {}
-    const port = this.state.swtcUsers[address]?.port ?? internalPort
+    const recorded = this.state.swtcUsers[address]?.port ?? null
+    let port =
+      recorded != null && this.portInRange(recorded) && recorded !== internalPort ? recorded : null
+    if (port === null) {
+      port = await this.findFreePublicPort(null, address, internalPort)
+      console.warn(
+        `[restart] ${address} 对外口记账缺失/越界(${recorded}) → 重新领号 :${port}` +
+          `（内部回环口 ${internalPort} 永不顶替）`,
+      )
+    }
     this.state.swtcUsers[address] = {
       ...(this.state.swtcUsers[address] ?? {}),
       port,
