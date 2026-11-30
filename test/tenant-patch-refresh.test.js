@@ -512,6 +512,34 @@ describe('重启链对外口记账残缺的领号回归（2026-11-28 authenticat
   })
 })
 
+describe('A1：重启报错也过自愈（2026-11-28 审核刀）', () => {
+  it('docker restart 抛错 + 诊断是 wildcard 禁令 → 翻转形、start 救回，不上抛裸错', async () => {
+    // 现场还原：patch 文件还是旧 0.0.0.0 形（历史遗留），镜像已换新（拒 wildcard）
+    writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, null))
+    dockerService.restartContainer.mockRejectedValueOnce(
+      new Error('Command failed: docker restart dsh-swtc-…: Cannot restart container: …'),
+    )
+    dockerService.containerDiagnostics.mockResolvedValue(
+      'Failed plugins: webserver\nError: webserver.host: unspecified (wildcard) address; ' +
+        'bind one concrete IPv4 or IPv6 address of a local interface',
+    )
+    const res = await userService.restartContainer(ADDR)
+    expect(res).toMatchObject({ ok: true })
+    // 翻转真落了盘：patch 换成受管静态 IP 形
+    const yml = readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')
+    expect(yml).toContain("host: '172.21.0.26'")
+    expect(userService.state.swtcUsers[ADDR].patchHostMode).toBeNull()
+    expect(dockerService.startContainer).toHaveBeenCalledWith(NAME, PORT)
+  })
+  it('docker restart 抛错 + 无已知可自愈病因 → 原错照抛（不吞不藏）', async () => {
+    dockerService.restartContainer.mockRejectedValueOnce(
+      new Error('Command failed: docker restart boom'),
+    )
+    dockerService.containerDiagnostics.mockResolvedValue('status=dead exit=137 oom-kill')
+    await expect(userService.restartContainer(ADDR)).rejects.toThrow('docker restart boom')
+  })
+})
+
 describe('B 案 host 形态：模式尊重与错配翻转（新版拒 wildcard/旧版拒 IP）', () => {
   const LEGACY_DIAG =
     'dsh: startup failed: 2 required plugins did not activate\n' +

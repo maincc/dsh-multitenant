@@ -266,8 +266,24 @@ export class UserService {
       }
     }
 
-    // 重启容器（B 案 retack 已收口进 dockerService.restartContainer 底层）
-    await dockerService.restartContainer(name, portForPatch)
+    // 重启容器（B 案 retack 已收口进 dockerService.restartContainer 底层）。
+    // A1 刀（2026-11-28 审核）：heal 只挂在 finalize 链（waitReady false →
+    // 诊断），管理台"重启"路径里 docker restart 直接抛错时原样上抛——形态错配
+    // 的租户既不翻转、管理员还撞裸 docker 错误。现在重启失败先过同一道诊断
+    // 自愈（host 翻转/凭据隔离都复用），救不回来才抛原错（对外语义不变）。
+    try {
+      await dockerService.restartContainer(name, portForPatch)
+    } catch (err) {
+      let mapped = null
+      try {
+        mapped = await dockerService.publishedPort(name)
+      } catch {}
+      const heal = await this._healStartupFailure(address, name, mapped)
+      if (!heal.ready) throw err
+      console.warn(
+        `[restart] ${address} 重启报错已经自愈重试救回（原始: ${String(err && err.message).slice(0, 120)}）`,
+      )
+    }
 
     // 等待容器就绪（实际宿主映射 = 内部回环端口）
     const internalPort = await dockerService.publishedPort(name)

@@ -37,13 +37,25 @@ const TENANT_NETWORK =
  * 不依赖运行时观测的解：建网时显式声明网段，容器 IP=网段基址+10+(对外口-basePort)。
  * 存量网络段不同不强迁（tenantStaticIp 以 inspect 到的实际网段派生，退让一致）。
  */
-const TENANT_SUBNET =
-  process.env.DSH_TENANT_SUBNET || CONFIG.docker.tenantSubnet || '172.30.77.0/24'
+const TENANT_SUBNET = (() => {
+  // A3 刀（2026-11-28 审核）：注释承诺 ''=完全交给 daemon 派段，旧 `||` 链会把
+  // 空串顶回默认段——配置文档说谎。?? 语义让空串真的是"建网不带 --subnet"
+  // （网已有段时静态 IP 仍按 inspect 到的实际段派生，不受影响）。
+  const raw = process.env.DSH_TENANT_SUBNET ?? CONFIG.docker.tenantSubnet
+  return raw === undefined ? '172.30.77.0/24' : String(raw).trim()
+})()
 
-/** cidr + 主机偏移 → 点分 IP（越界/非法形 → null） */
+/**
+ * cidr + 主机偏移 → 点分 IP（越界/非法形 → null）。
+ * A4 刀（2026-11-28 审核再犯）：下界曾写 `offset < 2`——意图是"网络地址 .0 不给
+ * 容器用"，但它顺手枪毙了 offset=1，而 ensureTenantNetwork 的网关正是基址+1：
+ * gw 恒 null → **建网从 B 案落地起就没带过 --subnet**（dev 机实际段是 daemon 派
+ * 的 172.21.0.0/16 而非设计段，全靠 inspect 退让链路碰巧走通）。网络地址留给
+ * offset=0 拒掉即可，网关 .1 是合法宿主，容器偏移（10+）不受影响。
+ */
 export function tenantIpFromSubnet(cidr, offset) {
   const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(cidr || '').trim())
-  if (!m || !Number.isInteger(offset) || offset < 2) return null
+  if (!m || !Number.isInteger(offset) || offset < 1) return null
   const oct = m[1].split('.').map(Number)
   if (oct.some((o) => o > 255)) return null
   const bits = Number(m[2])
@@ -770,18 +782,28 @@ export class DockerService {
     if (offset > 250) return null
     if (this._tenantSubnet === undefined) this._tenantSubnet = null
     if (!this._tenantSubnet) {
-      if (_tenantNetDisabled) return null
-      try {
-        const out = await sh('docker', [
-          'network',
-          'inspect',
-          '-f',
-          '{{(index .IPAM.Config 0).Subnet}}',
-          TENANT_NETWORK,
-        ])
-        this._tenantSubnet = String(out || '').trim() || null
-      } catch {
-        this._tenantSubnet = null
+      const probe = async () => {
+        try {
+          const out = await sh('docker', [
+            'network',
+            'inspect',
+            '-f',
+            '{{(index .IPAM.Config 0).Subnet}}',
+            TENANT_NETWORK,
+          ])
+          return String(out || '').trim() || null
+        } catch {
+          return null
+        }
+      }
+      this._tenantSubnet = await probe()
+      if (!this._tenantSubnet) {
+        // A2 刀（2026-11-28 审核）：容器侧（createContainer）会 await 建网，
+        // 烘 patch 侧却只"看见网不在"就落旧形——patch=0.0.0.0 与 --ip 静态钉
+        // 不同源，新镜像要白 crash 一轮才靠 heal 收敛。现在段不可得时主动
+        // 等/重试建网一次再探，让 patch 与 run 用同一份真相。
+        await ensureTenantNetwork()
+        if (!_tenantNetDisabled) this._tenantSubnet = await probe()
       }
     }
     return this._tenantSubnet ? tenantIpFromSubnet(this._tenantSubnet, offset) : null
