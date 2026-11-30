@@ -157,6 +157,25 @@ const needsApply = (t) => Boolean(t.stale) || targetImageFor(t.address) !== ''
 
 const targetImageFor = (address) => dshTargetImage.value[address] || ''
 
+/**
+ * 下拉框**显示**用（2026-11-28 弹窗谎报"2.2"修复）：
+ * pinnedImage 语义是混合的——版本钉（image ref）或环境模板安装（模板 ObjectId），
+ * 后者不在版本 option 清单里，select 找不到匹配值就回退显示第一项
+ * （"跟随平台默认"，用户读作平台的 2.2），与容器实物（1.5/2.3）谎以千里。
+ * 回落链：有效 ref → 容器实物版本对应的 ref → null（此时显示"跟随默认"属实）。
+ * 只影响显示；提交仍走 targetImageFor（用户显式选择），钉版语义零触动。
+ */
+const displayImageRefFor = (t) => {
+  const imgs = dshAvailableImages.value || []
+  const known = (r) => r && imgs.some((im) => im.ref === r)
+  if (known(t.pinnedImage)) return t.pinnedImage
+  if (t.dshVersion) {
+    const im = imgs.find((x) => String(x.version) === String(t.dshVersion))
+    if (im) return im.ref
+  }
+  return null
+}
+
 const dshUpdateBusy = computed(() => dshUpdate.value.kind !== null)
 
 const loadDshStatus = async () => {
@@ -536,6 +555,7 @@ export function useAdminDsh() {
     pruneImages,
     selectPlatformImage,
     setTargetImage,
+    displayImageRefFor,
     applyOne,
     applyAllStale,
     previewApplyOne,

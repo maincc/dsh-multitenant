@@ -47,6 +47,7 @@ const {
   pruneImages,
   selectPlatformImage,
   setTargetImage,
+  displayImageRefFor,
   applyOne,
   applyAllStale,
   previewApplyOne,
@@ -387,7 +388,7 @@ onMounted(() => {
                          已构建的版本（回滚 / 多版本并存） -->
               <select
                 class="dsh-select dsh-select-sm"
-                :value="dshTargetImage[t.address] ?? t.pinnedImage ?? ''"
+                :value="dshTargetImage[t.address] ?? displayImageRefFor(t) ?? ''"
                 :disabled="dshApply.running"
                 @change="setTargetImage(t.address, $event.target.value)"
               >
