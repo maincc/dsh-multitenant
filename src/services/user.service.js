@@ -266,7 +266,7 @@ export class UserService {
       }
     }
 
-    // 重启容器（B 案 retack 已收口进 dockerService.restartContainer 底层）。
+    // 重启容器（B 案 retag 已收口进 dockerService.restartContainer 底层）。
     // A1 刀（2026-11-28 审核）：heal 只挂在 finalize 链（waitReady false →
     // 诊断），管理台"重启"路径里 docker restart 直接抛错时原样上抛——形态错配
     // 的租户既不翻转、管理员还撞裸 docker 错误。现在重启失败先过同一道诊断
@@ -1256,9 +1256,31 @@ export class UserService {
     const hostIssue = classifyHostSchemaMismatch(diagnostics)
     if (hostIssue) {
       const port = this.state.swtcUsers?.[address]?.port ?? null
-      if (port != null) {
+      if (port == null) {
+        // B3 刀（2026-11-28 审核）：看见病因却因记账缺失无法开方——旧实现静默
+        // 落到下面（容器 crash-loop 时日志零线索）。如实留痕，重启链会重新领号，
+        // 下次 heal 就有账可翻。
+        console.warn(
+          `[heal] ${address} 检出 webserver host 形态错配（${hostIssue}）但对外口记账缺失——` +
+            '无法换形；等重启链重新领号后再自愈',
+        )
+      } else {
         const wantLegacy = hostIssue === 'legacy'
         const hostIp = wantLegacy ? null : ((await dockerService.tenantStaticIp?.(port)) ?? null)
+        if (!wantLegacy && !hostIp) {
+          // B2 刀（2026-11-28 审核）：镜像要具体 IP、受管段却推不出号（段降级/
+          // 端口超出 basePort+240 上限）——无形可换。旧实现在同内容 patch 上
+          // 空转重启（每次连接白炸一轮）还打印"翻转"假日志。改为实话拒动。
+          console.warn(
+            `[heal] ${address} 镜像要求 webserver 绑具体 IP，但端口 :${port} 推不出静态 IP` +
+              '（受管网降级？端口段超 240 口上限？）——无形状可换，跳过空转重启，需人工修段或收窄端口',
+          )
+          return {
+            ready: false,
+            quarantined: null,
+            diagnostics: `${diagnostics}\nhost 换形不可行：受管段推不出端口 ${port} 的静态 IP`,
+          }
+        }
         const patchFile = join(patchesDir(), `swtc-${address}.yml`)
         try {
           const next = this.tenantPatch(port, hostIp)
@@ -1268,7 +1290,7 @@ export class UserService {
             patchHostMode: wantLegacy ? 'legacy' : null,
           }
           console.warn(
-            `[heal] ${address} webserver host 形态翻转 → ${wantLegacy ? '0.0.0.0（旧 schema 镜像）' : hostIp || '0.0.0.0（段不可得）'}，重启重试`,
+            `[heal] ${address} webserver host 形态翻转 → ${wantLegacy ? '0.0.0.0（旧 schema 镜像）' : hostIp}，重启重试`,
           )
           await dockerService.startContainer(name, port)
           const ready = await dockerService.waitReady(internalPort, undefined, {

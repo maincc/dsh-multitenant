@@ -810,12 +810,15 @@ export class DockerService {
   }
 
   /**
-   * 把存量容器的租户网 IP 重钉到静态值（B 案收敛步）：IP 已对 → no-op；
-   * 已在网但号不对（历史 DHCP 容器）→ disconnect+connect --ip 重挂。
-   * 只动租户网/默认 bridge，host/none/他网不冒动。失败 warn 返回 failed，
+   * 把存量容器的租户网 IP 重钉（retag）到静态值（B 案收敛步）：IP 已对 → no-op；
+   * 在租户网但号不对（历史 DHCP）或只在默认 bridge → disconnect+connect --ip 重挂。
+   * B1 收窄（2026-11-28 审核）：挂有**任何第三方网络**的容器整体拒动（warn + skip）
+   * ——旧实现会把租户之外的联网关系一并 disconnect，那是别人手工建立的网络成员
+   * 资格，我们没有悄悄摘它的权（前辈 migrateContainerToTenantNetwork 同哲学：
+   * 只动 bridge，他网不冒动）。host/none 同样不碰。失败 warn 返回 failed，
    * 由调用方决定告警（重启链里下次重启自然重试）。
    */
-  async retrackTenantIp(name, ip) {
+  async retagTenantIp(name, ip) {
     if (!ip || _tenantNetDisabled) return 'skip'
     try {
       const out = await sh('docker', [
@@ -827,19 +830,28 @@ export class DockerService {
       const entries = String(out || '')
         .split(/\s+/)
         .filter(Boolean)
+      const netNames = entries.map((e) => e.split('=')[0])
+      const foreign = netNames.filter(
+        (n) => n && n !== TENANT_NETWORK && n !== 'bridge' && n !== 'host' && n !== 'none',
+      )
+      if (foreign.length) {
+        console.warn(
+          `[docker] ${name} 挂有第三方网络（${foreign.join(', ')}）——拒绝 retag：` +
+            '不摘别人建立的联网关系；静态 IP 待容器重建链生效',
+        )
+        return 'skip'
+      }
       const cur = entries.find((x) => x.startsWith(TENANT_NETWORK + '='))
       if (cur && cur.split('=')[1] === ip) return 'ok'
-      for (const e of entries) {
-        const net = e.split('=')[0]
-        if (!net || net === TENANT_NETWORK || net === 'host' || net === 'none') continue
+      if (cur) await sh('docker', ['network', 'disconnect', TENANT_NETWORK, name])
+      if (netNames.includes('bridge')) {
         try {
-          await sh('docker', ['network', 'disconnect', net, name])
+          await sh('docker', ['network', 'disconnect', 'bridge', name])
         } catch {}
       }
-      if (cur) await sh('docker', ['network', 'disconnect', TENANT_NETWORK, name])
       await sh('docker', ['network', 'connect', '--ip', ip, TENANT_NETWORK, name])
       console.log(`[docker] ${name} 重钉静态 IP：${ip}`)
-      return 'retacked'
+      return 'retagged'
     } catch (err) {
       console.warn(
         `[docker] ${name} 重钉静态 IP ${ip} 失败（下次重启重试）:`,
@@ -854,7 +866,7 @@ export class DockerService {
     // （startContainer 走本方法，一处收编两条路；IP 已对则 no-op）
     if (port) {
       const ip = await this.tenantStaticIp(port)
-      if (ip) await this.retrackTenantIp(name, ip)
+      if (ip) await this.retagTenantIp(name, ip)
     }
     await sh('docker', ['restart', name])
   }

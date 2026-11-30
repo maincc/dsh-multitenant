@@ -131,4 +131,36 @@ describe('A2/A3：tenantStaticIp 建网自愈与派段逃生门（2026-11-28 审
     expect(await dockerService.tenantStaticIp(31002)).toBeNull()
     expect(creates).toBe(2) // 每轮重试——降级是暂时的，真相追得上
   })
+
+  it('B1：retag 遇第三方联网关系 → 整体拒动，一条 disconnect 都不发', async () => {
+    const { dockerService, execFile } = await freshService({ DSH_TENANT_SUBNET: '172.30.77.0/24' })
+    dockerService._tenantSubnet = '172.30.77.0/24' // 跳过建网探测前置
+    run(execFile, (args, cb) => {
+      if (args[0] === 'inspect') return cb(null, 'my-internal=10.9.9.9 ' + 'bridge=172.17.0.5 ', '')
+      cb(new Error('不该有第二条命令: ' + args.join(' ')))
+    })
+    const r = await dockerService.retagTenantIp('dsh-swtc-x', '172.30.77.10')
+    expect(r).toBe('skip')
+    // 拒动的实证：没有任何 disconnect/connect 落 CLI
+    const mutators = execFile.mock.calls.filter(
+      (c) => c[1]?.[0] === 'network' && ['disconnect', 'connect'].includes(c[1]?.[1]),
+    )
+    expect(mutators).toEqual([])
+  })
+
+  it('B1 回归：只在 bridge 的存量容器照常迁入并钉 IP（收窄不误伤正题）', async () => {
+    const { dockerService, execFile } = await freshService({ DSH_TENANT_SUBNET: '172.30.77.0/24' })
+    dockerService._tenantSubnet = '172.30.77.0/24'
+    run(execFile, (args, cb) => {
+      if (args[0] === 'inspect') return cb(null, 'bridge=172.17.0.6 ', '')
+      cb(null, '', '')
+    })
+    const r = await dockerService.retagTenantIp('dsh-swtc-y', '172.30.77.11')
+    expect(r).toBe('retagged')
+    const args = execFile.mock.calls.map((c) => c[1])
+    expect(args.some((a) => a[1] === 'disconnect' && a[2] === 'bridge')).toBe(true)
+    expect(
+      args.some((a) => a[1] === 'connect' && a.includes('--ip') && a.includes('172.30.77.11')),
+    ).toBe(true)
+  })
 })

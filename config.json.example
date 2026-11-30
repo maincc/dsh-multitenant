@@ -86,6 +86,7 @@
   },
   "docker": {
     "image": "dsh-multitenant:latest",
+    "comment": "tenantSubnet=租户受管子网：容器静态 IP 与 webserver 绑定地址都从此段派生（基址+10+(对外端口-basePort)，A4 修后首次建网真的落段）。约束：maxPort-basePort ≤ 240，超限端口推不出静态 IP，新版 DSH 镜像（拒绑 0.0.0.0）下会起不来——heal 日志会明说『无形状可换』；已有 dsh-tenant-net 的机器不强迁，以 inspect 到的实际段为准。",
     "tenantSubnet": "172.30.77.0/24",
     "basePort": 40000,
     "maxPort": 40099,

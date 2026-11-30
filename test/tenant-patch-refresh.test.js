@@ -593,4 +593,29 @@ describe('B 案 host 形态：模式尊重与错配翻转（新版拒 wildcard/�
     expect(readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')).toContain("host: '172.21.0.26'")
     expect(userService.state.swtcUsers[ADDR].patchHostMode).toBeNull()
   })
+
+  it('B2：wildcard 禁令但段推不出 IP → 实话拒动，不空转重启不写假翻转', async () => {
+    writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, null))
+    dockerService.containerDiagnostics.mockResolvedValue(WILDCARD_DIAG)
+    dockerService.tenantStaticIp.mockResolvedValueOnce(null) // 段降级/端口超 240 上限
+    const before = readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')
+    const r = await userService._healStartupFailure(ADDR, NAME, 45377)
+    expect(r.ready).toBe(false)
+    expect(r.diagnostics).toContain('换形不可行')
+    // 拒动的实证：不 start（旧行为=同形 patch 白重启一轮）且文件原样
+    expect(dockerService.startContainer).not.toHaveBeenCalled()
+    expect(readFileSync(join(dir, `swtc-${ADDR}.yml`), 'utf8')).toBe(before)
+  })
+
+  it('B3：形态错配但对外口记账缺失 → 留痕告警而非静默装睡', async () => {
+    delete userService.state.swtcUsers[ADDR].port // 记账缺失还原
+    writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, null))
+    dockerService.containerDiagnostics.mockResolvedValue(WILDCARD_DIAG)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = await userService._healStartupFailure(ADDR, NAME, 45377)
+    expect(r.ready).toBe(false)
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('记账缺失'))).toBe(true)
+    expect(dockerService.startContainer).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
 })
