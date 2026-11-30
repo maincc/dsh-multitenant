@@ -73,6 +73,7 @@ const upgradeUser = async (address, tier) => {
   await askConfirm({
     message: t('admin.confirmTierChange', { addr: `${address.slice(0, 10)}…`, tier }),
     danger: true,
+    confirmLabel: t('common.goTier'),
     run: async () => {
       try {
         const headers = await signAdminOperation('user-upgrade', { address, tier })
@@ -95,6 +96,7 @@ const downgradeUser = async (address, tier) => {
   await askConfirm({
     message: t('admin.confirmTierChange', { addr: `${address.slice(0, 10)}…`, tier }),
     danger: true,
+    confirmLabel: t('common.goTier'),
     run: async () => {
       try {
         const headers = await signAdminOperation('user-upgrade', { address, tier })
@@ -137,6 +139,7 @@ const forceStopUser = async (address) => {
   await askConfirm({
     message: t('admin.confirmForceStop', { addr: `${address.slice(0, 10)}...` }),
     danger: true,
+    confirmLabel: t('admin.forceStop'),
     run: async () => {
       try {
         const headers = await signAdminOperation('force-stop', { address })
@@ -157,6 +160,7 @@ const deleteVolume = async (address) => {
   await askConfirm({
     message: t('admin.confirmDeleteVolume2'),
     danger: true,
+    confirmLabel: t('common.goDeleteVolume'),
     run: async () => {
       try {
         const headers = await signAdminOperation('delete-volume', { address })

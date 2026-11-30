@@ -21,6 +21,11 @@ export default {
     confirmOk: '确定',
     confirmCancel: '取消',
     confirmDelete: '删除',
+    // danger 弹窗必须自declare动词（2026-11-28 弹窗谎报系列修复）
+    goTier: '调整配额',
+    goResetContainer: '重置容器',
+    goPruneImages: '删除镜像',
+    goDeleteVolume: '删除数据卷',
     confirmBusy: '执行中…',
   },
 

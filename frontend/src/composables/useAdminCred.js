@@ -128,6 +128,7 @@ const demoteAdmin = async (addr) => {
     !(await askConfirm({
       message: t('admin.rosterDemoteConfirm', { addr: addr.slice(0, 10) + '…' }),
       danger: true,
+      confirmLabel: t('admin.rosterDemote'),
     }))
   )
     return

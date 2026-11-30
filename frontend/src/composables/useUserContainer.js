@@ -137,6 +137,7 @@ const resetContainer = async () => {
   await askConfirm({
     message: t('user.confirmResetContainer2'),
     danger: true,
+    confirmLabel: t('common.goResetContainer'),
     run: async () => {
       const address = host.userInfo.value.address
       host.showLoading(t('user.loadingResetting'), t('user.loadingDeleteRebuild'), 50)

@@ -322,7 +322,11 @@ const pruneImages = async () => {
   if (!ids.length) return
   // 2026-10 审计：不可逆删镜像（zh.js 自己警告"带 tag 旧版本删掉无法回滚"）此前零确认
   if (
-    !(await askConfirm({ message: t('admin.confirmPruneImages', { n: ids.length }), danger: true }))
+    !(await askConfirm({
+      message: t('admin.confirmPruneImages', { n: ids.length }),
+      danger: true,
+      confirmLabel: t('common.goPruneImages'),
+    }))
   )
     return
   dshPrune.value = { running: true, message: '' }
@@ -386,6 +390,7 @@ const applyOne = async (address) => {
     !(await askConfirm({
       message: t('admin.confirmApplyOne', { addr: `${address.slice(0, 10)}…` }),
       danger: true,
+      confirmLabel: t('admin.dshApply'),
     }))
   )
     return
@@ -421,6 +426,7 @@ const applyAllStale = async () => {
   await askConfirm({
     message: t('admin.confirmApplyAllStale', { n: dshStatus.value?.staleTenants ?? 0 }),
     danger: true,
+    confirmLabel: t('admin.dshApplyStale', { n: dshStatus.value?.staleTenants ?? 0 }),
     run: async () => {
       dshApplyResults.value = []
       try {
@@ -476,6 +482,7 @@ const startImageUpgrade = async () => {
     !(await askConfirm({
       message: t('admin.confirmBuildImage', { v: version }),
       danger: true,
+      confirmLabel: t('admin.dshBuildImage'),
     }))
   )
     return

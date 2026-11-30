@@ -303,6 +303,7 @@ const resetConfig = async () => {
   await askConfirm({
     message: t('user.confirmResetBase1') + customLine + t('user.confirmResetBase2'),
     danger: true,
+    confirmLabel: t('user.resetConfig'),
     run: async () => {
       keySaving.value = true
       try {
