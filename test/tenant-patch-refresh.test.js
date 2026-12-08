@@ -594,6 +594,21 @@ describe('B 案 host 形态：模式尊重与错配翻转（新版拒 wildcard/�
     expect(userService.state.swtcUsers[ADDR].patchHostMode).toBeNull()
   })
 
+  it('12-04 注入断层刀：connection 节带 trustedHosts（!!js 拼接保注入）', () => {
+    const patch = userService.tenantPatch(PORT, '172.21.0.26')
+    expect(patch).toContain('- id: connection')
+    expect(patch).toMatch(/- id: connection\n  config:\n    trustedHosts: \[/) // 静态数组（!!js 被 overlay YAML 解析器拒收，真容器实测）
+    // 0.2.2+ 镜像 bundle 只认 CLI 注入（webStartup），平台白名单必须自带显式表
+    const rt = /- id: web-runtime[\s\S]*trustedHosts: \[([^\]]*)\]/.exec(patch)
+    expect(rt).toBeTruthy()
+    // 同一张白名单双烘（web-runtime=旧代通道, connection=新代通道）：
+    // 名单片段在 patch 里恰好出现两次（一次裸数组、一次拼在 !!js 尾部）
+    const hits = patch.split(rt[1]).length - 1
+    expect(hits).toBe(2)
+    // 旧 web-runtime 节保留（0.2.0 代镜像的注入通道，多代共存）
+    expect(patch).toContain('- id: web-runtime')
+  })
+
   it('B2：wildcard 禁令但段推不出 IP → 实话拒动，不空转重启不写假翻转', async () => {
     writeFileSync(join(dir, `swtc-${ADDR}.yml`), userService.tenantPatch(PORT, null))
     dockerService.containerDiagnostics.mockResolvedValue(WILDCARD_DIAG)

@@ -2098,6 +2098,20 @@ export class UserService {
       `  config:\n` +
       `    printUrl: true\n` +
       `    surfaceContext: true\n` +
+      `    trustedHosts: [${trusted.map((t) => JSON.stringify(t)).join(', ')}]\n` +
+      // 注入断层修复（2026-12-04，league "0.2.2+ 进容器 403 forbidden" 根因）：
+      // 0.2.2-rc.x 起镜像 bundle 把 connection.trustedHosts 的来源从
+      // ctx.webRuntime.trustedHosts（正吃上面这节）改成 ctx.webStartup.trustedHosts
+      // （= CLI --trusted-host，entrypoint 从不传）——新代镜像里上面那节沦为装饰，
+      // /api 围栏收空表，子域/公网 Host 只剩环回/绑定地址两条出路，一律 403。
+      // connection 节两代 bundle 同 id，patch 的整行 config 覆盖语义直接喂中；
+      // 静态数组不依赖 !!js 上下文（旧代上覆盖 webStartup 源无损——本平台从不
+      // 用 --trusted-host），0.1.x 无此 id 时未知节被容忍。
+      `- id: connection\n` +
+      `  config:\n` +
+      // 注意用**静态数组**：overlay patch 的 YAML 解析器吃不进 !!js 里 `?? []`
+      // 的嵌套方括号（真容器实测 fatal YAMLParseError）；覆盖 bundle 的
+      // webStartup 注入行无损——平台 entrypoint 从不传 --trusted-host。
       `    trustedHosts: [${trusted.map((t) => JSON.stringify(t)).join(', ')}]\n`
     )
   }
