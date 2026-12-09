@@ -130,6 +130,12 @@
         <div v-else-if="activeTab === 'cred'" class="tab-content">
           <AdminTabCred />
         </div>
+
+        <!-- ════ 永久挂起台账（方案 C） ════ -->
+        <div v-else-if="activeTab === 'keepalive'" class="tab-content">
+          <AdminTabHead :title="$t('admin.tabKeepAlive')" :hint="$t('admin.kaHint')" />
+          <AdminTabKeepAlive />
+        </div>
       </section>
     </div>
 
@@ -183,6 +189,7 @@ import AdminTabUsers from '../components/admin/AdminTabUsers.vue'
 import AdminTabMonitor from '../components/admin/AdminTabMonitor.vue'
 import AdminTabOverview from '../components/admin/AdminTabOverview.vue'
 import AdminTabCred from '../components/admin/AdminTabCred.vue'
+import AdminTabKeepAlive from '../components/admin/AdminTabKeepAlive.vue'
 import AdminTabDsh from '../components/admin/AdminTabDsh.vue'
 import { tierBadge as sharedTierBadge, makeStatusText } from '../components/admin/shared.js'
 import EnvTemplatesAdmin from '../components/EnvTemplatesAdmin.vue'

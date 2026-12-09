@@ -59,6 +59,9 @@ export const ADMIN_SIGNED_OPERATIONS = Object.freeze([
   'leave',
   'restart',
   'stop',
+  // 永久挂起（方案 C，2026-12-09）：代他人挂起=让平台为他的容器无限期占资源
+  // （端口/内存不回收），代撤=替他恢复回收暴露面——与 restart 同打扰等级，入签。
+  'keep-alive',
   'user-upgrade',
   'user-downgrade',
   'dsh/build-image',
@@ -112,6 +115,7 @@ export function buildBinding(operation, payload = {}) {
     case 'leave':
     case 'restart':
     case 'stop':
+    case 'keep-alive':
       return addr ? `${operation}:address=${addr}` : null
     case 'user-upgrade':
     case 'user-downgrade': {

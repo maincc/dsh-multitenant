@@ -41,8 +41,25 @@ const {
   restartDSH,
   resetContainer,
   stopContainer,
+  setKeepAlive,
+  clearKeepAlive,
   cSub,
 } = useUserContainer()
+
+// 永久挂起（方案 C）：理由输入展开态与文本（提交成功后收起）
+const keepAliveEditing = ref(false)
+const keepAliveReason = ref('')
+const keepAliveBusy = ref(false)
+const submitKeepAlive = async () => {
+  if (!keepAliveReason.value.trim() || keepAliveBusy.value) return
+  keepAliveBusy.value = true
+  const ok = await setKeepAlive(keepAliveReason.value.trim())
+  keepAliveBusy.value = false
+  if (ok) {
+    keepAliveEditing.value = false
+    keepAliveReason.value = ''
+  }
+}
 const {
   mineData,
   mySkillsLoading,
@@ -172,6 +189,59 @@ watch(
         <button class="btn btn-primary btn-enter" @click="enterDsh">
           {{ $t('user.openDsh') }}
         </button>
+      </div>
+
+      <div class="tab-divider" />
+
+      <!-- 永久挂起（方案 C）：容器常驻豁免闲置回收，理由必填供管理员审阅 -->
+      <div class="keepalive-box">
+        <div class="enter-info">
+          <div class="enter-title">{{ $t('user.keepAliveTitle') }}</div>
+          <div class="enter-hint">{{ $t('user.keepAliveHint') }}</div>
+        </div>
+        <template v-if="userInfo.keepAlive">
+          <div class="keepalive-active">
+            <span class="badge badge-success">{{ $t('user.keepAliveOn') }}</span>
+            <div class="keepalive-reason">{{ userInfo.keepAliveReason }}</div>
+            <div class="keepalive-meta">
+              {{
+                $t('user.keepAliveSince', { time: new Date(userInfo.keepAliveAt).toLocaleString() })
+              }}
+              <span v-if="userInfo.keepAliveBy === 'admin'" class="keepalive-by">
+                ({{ $t('user.keepAliveByAdmin') }})
+              </span>
+            </div>
+          </div>
+          <button class="btn btn-small btn-secondary" @click="clearKeepAlive">
+            {{ $t('user.keepAliveClear') }}
+          </button>
+        </template>
+        <template v-else-if="!keepAliveEditing">
+          <button class="btn btn-small btn-primary" @click="keepAliveEditing = true">
+            {{ $t('user.keepAliveAsk') }}
+          </button>
+        </template>
+        <div v-else class="keepalive-form">
+          <textarea
+            v-model="keepAliveReason"
+            class="keepalive-input"
+            rows="2"
+            maxlength="200"
+            :placeholder="$t('user.keepAliveReasonPh')"
+          ></textarea>
+          <div class="keepalive-form-btns">
+            <button
+              class="btn btn-small btn-primary"
+              :disabled="!keepAliveReason.trim() || keepAliveBusy"
+              @click="submitKeepAlive"
+            >
+              {{ keepAliveBusy ? $t('user.keepAliveSubmitting') : $t('user.keepAliveSubmit') }}
+            </button>
+            <button class="btn btn-small btn-secondary" @click="keepAliveEditing = false">
+              {{ $t('common.cancel') }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="tab-divider" />
@@ -433,6 +503,52 @@ watch(
   border-radius: 12px;
   background: linear-gradient(135deg, rgba(107, 123, 219, 0.08) 0%, rgba(108, 105, 194, 0.08) 100%);
   border: 1px solid rgba(107, 123, 219, 0.25);
+}
+/* 永久挂起（方案 C）：与 enter-box 同骨架，色调走"守护绿"区分动作语义 */
+.keepalive-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.06);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+.keepalive-active {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.keepalive-reason {
+  font-size: 0.85rem;
+  color: var(--text-secondary, #666);
+  word-break: break-all;
+}
+.keepalive-meta {
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+.keepalive-form {
+  flex: 1;
+  max-width: 420px;
+}
+.keepalive-input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid rgba(107, 123, 219, 0.35);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+}
+.keepalive-form-btns {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 .enter-hint {

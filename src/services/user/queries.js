@@ -36,6 +36,11 @@ export const queriesMixin = {
       createdAt: user.createdAt,
       lastSeenAt: user.lastSeenAt,
       idle: Date.now() - user.lastSeenAt,
+      // 永久挂起（方案 C）：用户卡渲染 + 解除按钮的可见态
+      keepAlive: user.keepAlive === true,
+      keepAliveReason: user.keepAliveReason ?? null,
+      keepAliveAt: user.keepAliveAt ?? null,
+      keepAliveBy: user.keepAliveBy ?? null,
       isAdmin: credentialService.isAdmSync(address),
       stats: stats
         ? {
@@ -121,6 +126,11 @@ export const queriesMixin = {
           createdAt: user.createdAt,
           lastSeenAt: user.lastSeenAt,
           lastAutoUpgradeAt: user.lastAutoUpgradeAt ?? null,
+          // 永久挂起（方案 C）：管理台"永久挂起"tab 的列表字段
+          keepAlive: user.keepAlive === true,
+          keepAliveReason: user.keepAliveReason ?? null,
+          keepAliveAt: user.keepAliveAt ?? null,
+          keepAliveBy: user.keepAliveBy ?? null,
           idle: Date.now() - user.lastSeenAt,
           isAdmin: credentialService.isAdmSync(address),
           stats: stats

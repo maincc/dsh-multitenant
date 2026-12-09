@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest'
 import { UserService } from '../src/services/user.service.js'
 
 describe('P2 域拆装配结构闸', () => {
-  it('prototype 成员总数恰为 66（B 案增 _tenantPatchHostIp：65→66 入册；基线含 constructor）', () => {
-    expect(Object.getOwnPropertyNames(UserService.prototype)).toHaveLength(66)
+  it('prototype 成员总数恰为 68（方案 C 增 setKeepAlive/clearKeepAlive：66→68 入册；基线含 constructor）', () => {
+    expect(Object.getOwnPropertyNames(UserService.prototype)).toHaveLength(68)
   })
 
   it('五域代表方法与留守方法全部在位（漏列 mixin 在此显形，不再静默后写胜）', () => {

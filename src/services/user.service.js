@@ -203,6 +203,66 @@ export class UserService {
   }
 
   /**
+   * 永久挂起·置位（方案 C，2026-12-09）：租户声明"容器有定时任务/常驻职责"，
+   * 豁免闲置清理的停止与销毁两阶段。理由必填（≤200 字，供管理台审阅），
+   * 置位即生效、无需审批——管理透明靠台账与 tab，不靠闸门。
+   * 若容器此刻不在 running（stopped/destroyed），顺手走既有启动链拉回——
+   * "挂起一个已停的容器"没有意义，用户的意图就是"它应该一直活着"。
+   */
+  async setKeepAlive(address, reason, by = 'user') {
+    const user = this.state.swtcUsers?.[address]
+    if (!user) throw new Error('用户不存在')
+    const trimmed = String(reason || '')
+      .trim()
+      .slice(0, 200)
+    if (!trimmed) {
+      const err = new Error('永久挂起必须填写理由（供管理员审阅）')
+      err.statusCode = 400
+      err.code = 'KEEP_ALIVE_REASON_REQUIRED'
+      throw err
+    }
+    user.keepAlive = true
+    user.keepAliveReason = trimmed
+    user.keepAliveAt = Date.now()
+    user.keepAliveBy = by
+    // 豁免计时从挂起起算：解除后若真闲置，重新攒满窗口才会被停
+    user.lastSeenAt = Date.now()
+    await this._saveState()
+    // 容器不在跑 → 拉回（复用"进入容器"同一条编排链，失败不吞掉挂起记账：
+    // 记账与运行态分开——管理台可见"已挂起但容器暂未起"，重试由用户/定时器完成）
+    let booted = true
+    if (user.containerStatus !== 'running') {
+      try {
+        await this.ensureContainer(address)
+      } catch (err) {
+        booted = false
+        console.warn(
+          `[keepalive] ${address.slice(0, 10)}… 挂起已记账但容器拉起失败（cleanup 定时器/下次进入重试）:`,
+          err.message,
+        )
+      }
+    }
+    return { ok: true, keepAlive: true, reason: trimmed, booted }
+  }
+
+  /**
+   * 永久挂起·解除：本人或管理员（路由层判权，此处只管账）。解除后容器回到
+   * 正常闲置计时——从此刻起重新攒 stopTimeoutMs，不会被"历史空闲"立即补停。
+   */
+  async clearKeepAlive(address) {
+    const user = this.state.swtcUsers?.[address]
+    if (!user) throw new Error('用户不存在')
+    const was = user.keepAlive === true
+    delete user.keepAlive
+    delete user.keepAliveReason
+    delete user.keepAliveAt
+    delete user.keepAliveBy
+    user.lastSeenAt = Date.now() // 解除点=新空闲窗口的起点（同上对称语义）
+    await this._saveState()
+    return { ok: true, keepAlive: false, was }
+  }
+
+  /**
    * 重启容器（用于安装插件后重启 DSH 服务）
    */
   async restartContainer(address) {
@@ -2453,6 +2513,17 @@ export class UserService {
       const idle = now - user.lastSeenAt
       const name = swtcContainerName(address)
       const status = user.containerStatus ?? 'running'
+
+      // 永久挂起（方案 C）：跳过停止与销毁两阶段。running 时滚动 lastSeenAt，
+      // 使"解除挂起"成为空闲窗口的唯一起点——挂起期间不积攒停账，解除后
+      // 按完整窗口重新计时（用户说停就停的前提是"真的闲满了"）。
+      if (user.keepAlive) {
+        if (status === 'running' && idle > this.state.cleanupPolicy.stopTimeoutMs) {
+          user.lastSeenAt = now
+          changed = true
+        }
+        continue
+      }
 
       // 阶段 1：运行中的容器空闲超过阈值 → 先检测真实活动，确认空闲再停止
       if (status === 'running' && idle > this.state.cleanupPolicy.stopTimeoutMs) {

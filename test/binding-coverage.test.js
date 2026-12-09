@@ -47,6 +47,7 @@ const MINIMAL_PAYLOADS = {
   leave: { address: ADDR },
   restart: { address: ADDR },
   stop: { address: ADDR },
+  'keep-alive': { address: ADDR }, // 方案 C（2026-12-09）：与 restart 同组 addr 绑定
   'user-upgrade': { address: ADDR, tier: '2' },
   'user-downgrade': { address: ADDR, tier: '2' },
   'cleanup-orphan-volumes': { volumes: ['dsh-data-swtc-x'] },

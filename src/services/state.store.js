@@ -41,6 +41,13 @@ export const USER_OWNED_FIELDS = [
   'patchHostMode',
   'credentialsQuarantinedAt',
   'credentialsQuarantinedPath',
+  // 永久挂起（方案 C，2026-12-09）：租户声明"容器有定时任务/常驻职责，勿闲置回收"。
+  // 挂起=豁免 cleanup 的停止与销毁两阶段；理由必填、录像留痕、本人或管理员可解除。
+  // 丢失后果=半夜被 idle-destroy 的正是挂了机的租户（定时义务随 dsh 进程一起死）。
+  'keepAlive',
+  'keepAliveReason',
+  'keepAliveAt',
+  'keepAliveBy',
 ]
 
 const DEFAULT_STATE = () => ({
