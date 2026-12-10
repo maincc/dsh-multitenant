@@ -284,7 +284,10 @@ const server = createServer(async (req, res) => {
         (path.endsWith('/remove') ||
           path.endsWith('/restart') ||
           path.endsWith('/reset') ||
-          path.endsWith('/stop')))
+          path.endsWith('/stop') ||
+          // 永久挂起（方案 C）：端点三面对齐红线——tenant.routes 实现 + profile
+          // catch-all 排除 + 本白名单，漏任何一个=400/404（12-10 手机实录两现）
+          path.endsWith('/keep-alive')))
     ) {
       if (await handleTenantRoutes(req, res, path, url)) return
     }

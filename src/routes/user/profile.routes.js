@@ -24,7 +24,11 @@ function isUserDetailPath(path) {
     !path.endsWith('/restart') &&
     !path.endsWith('/reset') &&
     !path.endsWith('/remove') &&
-    !path.endsWith('/stop')
+    !path.endsWith('/stop') &&
+    // 永久挂起（方案 C）：同属 tenant.routes 域。此线漏登时 POST 被 detail 吞成
+    // "addr/keep-alive" 假地址报 400 Invalid SWTC address（12-10 手机实录）——
+    // 文件头"新增 /api/user/* 精确端点须让 catch-all 排得开"的注册序红线现行案
+    !path.endsWith('/keep-alive')
   )
 }
 
