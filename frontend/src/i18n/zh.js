@@ -404,6 +404,7 @@ export default {
     keepAliveHint:
       '容器里有定时任务/常驻职责时申请：平台将不再自动停止或销毁本容器。理由必填，供管理员审阅。',
     keepAliveAsk: '申请永久挂起',
+    keepAliveNeedCwt: '永久挂起仅限 CWT 解限用户或管理员申请，如需请先行解限。',
     keepAliveOn: '已挂起',
     keepAliveSince: '挂起于 {time}',
     keepAliveByAdmin: '管理员代挂',

@@ -22,6 +22,7 @@ import { CONFIG, getTierLimits } from '../config/config.js'
 import { tenantAuthority } from '../utils/public-endpoint.js'
 import { dockerService } from './docker.service.js'
 import { dataService } from './data.service.js'
+import { credentialService } from './credential.service.js'
 import { stateStore } from './state.store.js'
 import { tenantGateway } from './tenant-proxy.service.js'
 import { portsMixin } from './user/ports.js'
@@ -220,6 +221,16 @@ export class UserService {
       const err = new Error('永久挂起必须填写理由（供管理员审阅）')
       err.statusCode = 400
       err.code = 'KEEP_ALIVE_REASON_REQUIRED'
+      throw err
+    }
+    // 资格闸（12-10 用户指正：只有 CWT 解限用户或管理员可挂起）：普通 did
+    // 账户不该有"让平台无限期保机"的能力。判据与限时豁免同源 isExemptSync
+    // （持 CWT=实名单解除），管理员另判 isAdmSync；服务端硬闸，UI 只是入口
+    // 隐藏。解除不受此闸约束（收缩永远合法）。
+    if (!credentialService.isExemptSync(address) && !credentialService.isAdmSync(address)) {
+      const err = new Error('永久挂起需要 CWT 解限凭证或管理员身份')
+      err.statusCode = 403
+      err.code = 'KEEP_ALIVE_REQUIRES_CWT'
       throw err
     }
     user.keepAlive = true

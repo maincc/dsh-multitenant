@@ -41,6 +41,9 @@ export const queriesMixin = {
       keepAliveReason: user.keepAliveReason ?? null,
       keepAliveAt: user.keepAliveAt ?? null,
       keepAliveBy: user.keepAliveBy ?? null,
+      // 挂起资格（CWT 或管理员，12-10 用户指正）：UI 据此显示入口或说明
+      keepAliveAllowed:
+        credentialService.isExemptSync(address) || credentialService.isAdmSync(address),
       isAdmin: credentialService.isAdmSync(address),
       stats: stats
         ? {

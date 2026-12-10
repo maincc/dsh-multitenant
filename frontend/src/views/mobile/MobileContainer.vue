@@ -151,6 +151,9 @@
               <div class="ka-desc">
                 容器有定时任务/常驻职责时申请：平台不再自动停止或销毁本容器。理由必填，供管理员审阅。
               </div>
+              <template v-if="userInfo.keepAliveAllowed === false">
+                <div class="ka-desc">永久挂起仅限 CWT 解限用户或管理员申请，如需请先行解限。</div>
+              </template>
               <button
                 class="btn btn-p ka-btn"
                 :disabled="!connected"
@@ -906,6 +909,7 @@ async function loadUserInfo() {
       keepAliveReason: containerRes.data.keepAliveReason || '',
       keepAliveAt: containerRes.data.keepAliveAt || null,
       keepAliveBy: containerRes.data.keepAliveBy || 'user',
+      keepAliveAllowed: containerRes.data.keepAliveAllowed !== false,
     }
     connected.value = true
   } catch (e) {

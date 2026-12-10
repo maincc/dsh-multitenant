@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { userService } from '../src/services/user.service.js'
 import { dockerService } from '../src/services/docker.service.js'
 import { dataService } from '../src/services/data.service.js'
+import { credentialService } from '../src/services/credential.service.js'
 import { USER_OWNED_FIELDS } from '../src/services/state.store.js'
 import { isolateOpsLog } from './ops-log-isolation.js'
 
@@ -42,8 +43,28 @@ describe('永久挂起·service 语义', () => {
     vi.spyOn(userService, '_saveState').mockResolvedValue(undefined)
     vi.spyOn(dockerService, 'stopContainer').mockResolvedValue(undefined)
     vi.spyOn(dockerService, 'removeContainer').mockResolvedValue(undefined)
+    // 资格默认 CWT 持有（12-10 资格闸后显式钉住，不吃真实台账）
+    vi.spyOn(credentialService, 'isExemptSync').mockReturnValue(true)
+    vi.spyOn(credentialService, 'isAdmSync').mockReturnValue(false)
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('无 CWT 非管理员 → 403 拒挂起，账不动（12-10 用户指正的资格面）', async () => {
+    seedUser()
+    credentialService.isExemptSync.mockReturnValue(false)
+    await expect(userService.setKeepAlive(ADDR, '想挂机')).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'KEEP_ALIVE_REQUIRES_CWT',
+    })
+    expect(userService.state.swtcUsers[ADDR].keepAlive).toBeUndefined()
+  })
+
+  it('管理员身份（非 CWT）也可挂 → 过闸', async () => {
+    seedUser()
+    credentialService.isAdmSync.mockReturnValue(true)
+    const r = await userService.setKeepAlive(ADDR, '值守巡检任务')
+    expect(r.keepAlive).toBe(true)
+  })
 
   it('理由缺失/全空格 → 400 拒，账不动', async () => {
     seedUser()

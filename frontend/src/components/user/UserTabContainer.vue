@@ -216,11 +216,14 @@ watch(
             {{ $t('user.keepAliveClear') }}
           </button>
         </template>
-        <template v-else-if="!keepAliveEditing">
+        <template v-else-if="!keepAliveEditing && userInfo.keepAliveAllowed !== false">
           <button class="btn btn-small btn-primary" @click="keepAliveEditing = true">
             {{ $t('user.keepAliveAsk') }}
           </button>
         </template>
+        <div v-else-if="userInfo.keepAliveAllowed === false" class="enter-hint">
+          {{ $t('user.keepAliveNeedCwt') }}
+        </div>
         <div v-else class="keepalive-form">
           <textarea
             v-model="keepAliveReason"
