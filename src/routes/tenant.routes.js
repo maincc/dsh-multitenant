@@ -18,6 +18,7 @@ import { userSessionStore } from '../middleware/user-auth.middleware.js'
 import { secureFlag } from '../utils/cookie-flags.js'
 import { publicScheme, tenantBaseUrl } from '../utils/public-endpoint.js'
 import { normalizeAddress } from '../utils/address.js'
+import { parseJsonBody } from '../utils/parse-body.js'
 import { tenantGateway } from '../services/tenant-proxy.service.js'
 
 /**
@@ -282,7 +283,9 @@ export async function handleTenantRoutes(req, res, path, url) {
       limit === null ||
       !Number.isFinite(limit) ||
       limit <= 0 ||
-      credentialService.isExemptSync(address)
+      credentialService.isExemptSync(address) ||
+      // 永久挂起（方案 C 补丁）：限时已豁免，展示口径同闸（不倒数假剩余）
+      user.keepAlive === true
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
     res.end(
       JSON.stringify({
@@ -407,6 +410,76 @@ export async function handleTenantRoutes(req, res, path, url) {
       dataService.logOperation(session === address ? 'user_restart' : 'admin_restart_user', {
         address,
         operator: session,
+      })
+      if (!res.headersSent) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(result))
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        const status = err.statusCode || 500
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: err.message, code: err.code || 'INTERNAL_ERROR' }))
+      }
+    }
+    return true
+  }
+
+  // POST /api/user/:address/keep-alive - 永久挂起（方案 C，2026-12-09）：
+  // 租户豁免闲置清理（定时任务/常驻职责），理由必填供管理台审阅；本人或
+  // 管理员可解除，管理员代设/代撤同 restart 纪律（会话地址≠目标地址须签名）。
+  if (path.startsWith('/api/user/') && path.endsWith('/keep-alive') && req.method === 'POST') {
+    const { getRequestAddress } = await import('../middleware/auth.middleware.js')
+    const session = getRequestAddress(req)
+    const isAdminUser = session && credentialService.isAdmSync(session)
+
+    const match = path.match(/^\/api\/user\/(.+)\/keep-alive$/)
+    if (!match) {
+      res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: 'Invalid path', code: 'BAD_REQUEST' }))
+      return true
+    }
+    let address = match[1]
+    if (!validateSwtcAddress(address, res)) return true
+    address = normalizeAddress(address)
+
+    if (session !== address && !isAdminUser) {
+      if (!res.headersSent) {
+        res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: '没有权限操作此容器', code: 'FORBIDDEN' }))
+      }
+      return true
+    }
+    // 与 restart 同款纪律：本人对自己的操作免签（日常流不弹窗），
+    // 管理员**代他人**挂起/解除当场签名（防同站 CSRF 代发）。
+    if (session !== address) {
+      const { requireAdminSignature, attachAdminSignature } =
+        await import('../middleware/admin-signature.middleware.js')
+      const { getAdminSession } = await import('../middleware/auth.middleware.js')
+      attachAdminSignature(req)
+      if (!requireAdminSignature(req, res, 'keep-alive', { address }, getAdminSession(req))) {
+        return true
+      }
+    }
+
+    const body = await parseJsonBody(req, res)
+    if (!body) return true
+    const action = body.action === 'clear' ? 'clear' : 'set'
+    try {
+      const result =
+        action === 'set'
+          ? await userService.setKeepAlive(
+              address,
+              body.reason,
+              session === address ? 'user' : 'admin',
+            )
+          : await userService.clearKeepAlive(address)
+      dataService.logOperation('user_keep_alive', {
+        address,
+        operator: session,
+        byAdmin: session !== address,
+        action,
+        reason: action === 'set' ? result.reason : undefined,
       })
       if (!res.headersSent) {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })

@@ -26,6 +26,7 @@ export default {
     goResetContainer: '重置容器',
     goPruneImages: '删除镜像',
     goDeleteVolume: '删除数据卷',
+    goKeepAliveOff: '解除挂起',
     confirmBusy: '执行中…',
   },
 
@@ -398,6 +399,24 @@ export default {
     resetContainer: '🗑️ 重置容器（删除数据）',
     restartDshFlowTitle: '重启 DSH 服务：',
     restartDshFlow: '安装插件后需要重启 DSH 服务才能生效',
+    // 永久挂起（方案 C，2026-12-09）
+    keepAliveTitle: '🧘 永久挂起（不被闲置回收）',
+    keepAliveHint:
+      '容器里有定时任务/常驻职责时申请：平台将不再自动停止或销毁本容器。理由必填，供管理员审阅。',
+    keepAliveAsk: '申请永久挂起',
+    keepAliveNeedCwt: '永久挂起仅限 CWT 解限用户或管理员申请，如需请先行解限。',
+    keepAliveOn: '已挂起',
+    keepAliveSince: '挂起于 {time}',
+    keepAliveByAdmin: '管理员代挂',
+    keepAliveReasonPh: '例：每天凌晨 3 点有数据汇总定时任务，停容器会导致任务丢失',
+    keepAliveSubmit: '提交挂起',
+    keepAliveSubmitting: '提交中…',
+    keepAliveClear: '解除挂起',
+    keepAliveSetOk: '已永久挂起：容器不会再被闲置回收',
+    keepAliveCleared: '已解除挂起，容器恢复正常的闲置回收节奏',
+    keepAliveFail: '挂起操作失败：{err}',
+    keepAliveConfirmClear:
+      '解除后容器将在再次空闲满阈值后被自动停止/销毁，定时任务会随之中断。确认解除？',
     stopFlowTitle: '停止容器：',
     stopFlow: '立即结算今日使用时长并保全剩余额度（挂机不再耗时长），数据保留，随时可重新启动',
     todayUsagePrefix: '。今日用量：',
@@ -1206,6 +1225,25 @@ export default {
 
     // ── v1.4 CWT 解限申请审批 ──
     tabCred: '凭证审批',
+    // ── 永久挂起台账（方案 C，2026-12-09）──
+    tabKeepAlive: '永久挂起',
+    kaHint:
+      '申请了"不被闲置回收"的租户清单：理由、发起人与时长。撤销会让容器重新进入闲置回收节奏。',
+    kaLoading: '加载中…',
+    kaEmpty: '当前没有永久挂起的容器',
+    kaColUser: '用户',
+    kaColReason: '理由',
+    kaColSince: '挂起时间',
+    kaColBy: '发起',
+    kaColStatus: '容器状态',
+    kaByAdmin: '管理员',
+    kaByUser: '本人',
+    kaRevoke: '撤销挂起',
+    kaConfirmRevoke:
+      '撤销后 {addr} 将重新参与闲置回收（空转满阈值会被停止/销毁，定时任务中断）。理由备查：{reason}。确认撤销？',
+    kaRevoked: '已撤销永久挂起',
+    kaRevokeFail: '撤销失败：{err}',
+    kaLoadFail: '挂起台账加载失败：{err}',
     pendingTip: '{n} 件待审',
     credTabTitle: 'CWT 解限申请',
     // ---- v1.5 管理员任免（名册=配发政策面；判权骑 admin 凭证） ----

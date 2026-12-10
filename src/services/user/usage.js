@@ -97,6 +97,8 @@ export const usageMixin = {
     if (!cfg.enabled) return
     // v1.4：持 CWT 解除凭证 = 不限时（台账快照同步查，零 I/O）
     if (credentialService.isExemptSync(address)) return
+    // 永久挂起（方案 C 补丁）：与限时停止闸同口径豁免（挂机=常驻职责）
+    if (this.state.swtcUsers?.[address]?.keepAlive) return
     const limit = cfg.dailyMinutes
     if (limit === null || !Number.isFinite(limit) || limit <= 0) return
     const used = this.getUsedMinutes(address)
@@ -127,6 +129,11 @@ export const usageMixin = {
       for (const [address, user] of Object.entries(this.state.swtcUsers || {})) {
         if (user.containerStatus !== 'running') continue
         if (credentialService.isExemptSync(address)) continue
+        // 永久挂起（方案 C 补丁 2026-12-10）：挂起的目的=让定时任务 24h 存活，
+        // 而"运行即计时"模型下挂机 120 分钟必被限时击毙——挂起却照样被停，
+        // 语义自相矛盾。与 CWT 不限时同口径：keepAlive 豁免限时停止。
+        // 额度失控的防线不消失：管理台"永久挂起"tab 可逐户撤销。
+        if (user.keepAlive) continue
         if (this.getUsedMinutes(address) < limit) continue
         // 2026-10 审计：原先"先结算后停止"——若 stop 失败（continue 走人），
         // 表针已被清掉而容器还在跑，此后一分钟都不计费 = 免费无限运行。

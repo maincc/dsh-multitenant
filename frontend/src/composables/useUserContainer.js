@@ -179,6 +179,42 @@ const stopContainer = async () => {
   })
 }
 
+/**
+ * 永久挂起（方案 C，2026-12-09）：置位/解除。理由由组件表单传入（keepAliveReason
+ * ref 在组件侧，composable 只带账走）；成功后拉 detail 刷新徽标（getUserInfo
+ * 已回传 keepAlive 系字段）。置位非破坏（豁免回收），确认不标 danger；
+ * 解除让容器重新暴露在闲置清理下，按判例走 danger+显式 confirmLabel。
+ */
+const setKeepAlive = async (reason) => {
+  try {
+    const address = host.userInfo.value.address
+    await userSessionApi.keepAliveSet(address, reason)
+    await host.fetchUserInfo(address)
+    toast(t('user.keepAliveSetOk'))
+    return true
+  } catch (err) {
+    toast(t('user.keepAliveFail', { err: err.response?.data?.error || err.message }))
+    return false
+  }
+}
+const clearKeepAlive = async () => {
+  await askConfirm({
+    message: t('user.keepAliveConfirmClear'),
+    danger: true,
+    confirmLabel: t('common.goKeepAliveOff'),
+    run: async () => {
+      try {
+        const address = host.userInfo.value.address
+        await userSessionApi.keepAliveClear(address)
+        await host.fetchUserInfo(address)
+        toast(t('user.keepAliveCleared'))
+      } catch (err) {
+        toast(t('user.keepAliveFail', { err: err.response?.data?.error || err.message }))
+      }
+    },
+  })
+}
+
 export function useUserContainer() {
   return {
     cSub,
@@ -189,6 +225,8 @@ export function useUserContainer() {
     restartDSH,
     resetContainer,
     stopContainer,
+    setKeepAlive,
+    clearKeepAlive,
     enterDsh: (...a) => host.enterDsh(...a),
   }
 }

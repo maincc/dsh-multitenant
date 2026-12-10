@@ -14,6 +14,8 @@
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { handleUserRoutes } from '../src/routes/user.routes.js'
 
 // 有效管理员会话（P0-1：会话 = 服务端随机 token，Cookie 值不再是地址）
 const ADMIN_TOKEN = '11'.repeat(32) // 64 位 hex
@@ -375,6 +377,27 @@ describe('tenant.routes.js remove / restart 错误码', () => {
     expect(body.url).toBe('http://127.0.0.1:31005/') // 跟随请求 Host=127.0.0.1:8090
     expect(res.headers['set-cookie']).toMatch(/user_session=[0-9a-f]{64}/)
     expect(userService.resetContainer).toHaveBeenCalledWith(TARGET_ADDR)
+  })
+
+  it('keep-alive 端点三面同步闸（12-10 手机实录：漏一面=400 假地址/404 没人管）', async () => {
+    // 面① profile catch-all 必须排除此路径——若吞下，addr 变 "x/keep-alive" 报
+    // 400 Invalid SWTC address（真实事故第一形态）
+    const p = `/api/user/${TARGET_ADDR}/keep-alive`
+    const swallowed = await handleUserRoutes(makeReq({ method: 'POST', url: p }), makeRes(), p)
+    expect(swallowed).toBe(false)
+    // 面② tenant.routes 实现必须接住：无会话 → 403 权限拒（而非 404）
+    const res2 = makeRes()
+    const handled = await handleTenantRoutes(
+      makeReq({ method: 'POST', url: p }),
+      res2,
+      p,
+      new URL(`http://127.0.0.1:8090${p}`),
+    )
+    expect(handled).toBe(true)
+    expect(res2.statusCode).toBe(403)
+    // 面③ server.js 分发白名单必须点名 /keep-alive——漏了它前两面再对也到不了
+    const src = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8')
+    expect(src).toContain("path.endsWith('/keep-alive')")
   })
 
   it('reset：管理员代他人、只有会话没有签名 → 403，业务层零触达（红线收口）', async () => {

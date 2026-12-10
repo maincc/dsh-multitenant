@@ -19,6 +19,7 @@ export default {
     goResetContainer: 'Reset container',
     goPruneImages: 'Delete images',
     goDeleteVolume: 'Delete volume',
+    goKeepAliveOff: 'Unpin keep-alive',
     confirmBusy: 'Working…',
   },
   home: {},

@@ -26,4 +26,9 @@ export const userSessionApi = {
       headers,
     }),
   upgrade: (address, tier, headers) => axios.post(`/api/upgrade/${address}`, { tier }, { headers }),
+  // 永久挂起（方案 C）：本人操作免签；管理员代撤走 headers（签名三件套，同 remove 先例）
+  keepAliveSet: (address, reason) =>
+    axios.post(`/api/user/${address}/keep-alive`, { action: 'set', reason }).then((r) => r.data),
+  keepAliveClear: (address, headers) =>
+    axios.post(`/api/user/${address}/keep-alive`, { action: 'clear' }, { headers }),
 }
