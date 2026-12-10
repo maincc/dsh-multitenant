@@ -87,6 +87,10 @@
               <div class="qi" style="background: var(--m-danger-soft)">🛡️</div>
               <span>凭证审批</span>
             </div>
+            <div class="qitem" @click="$router.push('/user?tab=adm:keepalive')">
+              <div class="qi" style="background: var(--m-green-soft)">🧘</div>
+              <span>永久挂起</span>
+            </div>
             <div class="qitem" @click="$router.push('/user?tab=adm:env-approval')">
               <div class="qi" style="background: #eaf0ff">🗂️</div>
               <span>环境审批</span>

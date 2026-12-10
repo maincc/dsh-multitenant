@@ -94,6 +94,10 @@
         <div v-else-if="mobileTab === 'approvals'" class="mobile-page">
           <MobileApprovals />
         </div>
+        <!-- 永久挂起台账（方案 C 移动端） -->
+        <div v-else-if="mobileTab === 'keepalive'" class="mobile-page">
+          <MobileKeepAlive />
+        </div>
         <!-- 我的（P1 落地 2026-11-10：登录/退出+配额+v1.4 凭证，替换原占位） -->
         <div v-else-if="mobileTab === 'me'" class="mobile-page">
           <MobileMe />
@@ -306,6 +310,7 @@ const MobileContainer = defineAsyncComponent(() => import('./mobile/MobileContai
 const MobileMarket = defineAsyncComponent(() => import('./mobile/MobileMarket.vue'))
 const MobileApprovals = defineAsyncComponent(() => import('./mobile/MobileApprovals.vue'))
 const MobileMe = defineAsyncComponent(() => import('./mobile/MobileMe.vue'))
+const MobileKeepAlive = defineAsyncComponent(() => import('./mobile/MobileKeepAlive.vue'))
 // B2 清理（2026-11-10）：MobileSkills 系孤儿组件（import 未挂载，且其无签名 API 与后端
 // 签名要求分叉）。P2 移动发布链路改在 MobileContainer 另建（走 signChallenge+skillsApi
 // 真签名口径），旧孤儿文件已于 P2 删除——双实现收敛完毕，不再留"暂留"尾巴。
@@ -348,6 +353,8 @@ function applyMobileTabLink(s) {
   const isAdm = str.startsWith('adm:') || str === 'system'
   if (isAdm && role.value !== 'admin') toast(t('user.adminEntryLocked'))
   else if (isAdm && /approval|cred|cwt|env/i.test(str)) mobileTab.value = 'approvals'
+  // 永久挂起台账（方案 C 移动端）：列表+撤销（签名三件套同桌面 AdminTabKeepAlive）
+  else if (isAdm && str === 'adm:keepalive') mobileTab.value = 'keepalive'
   else if (isAdm) toast('该管理功能移动端暂未提供，请在 PC 端使用')
   else if (str === 'account' || str === 'me') mobileTab.value = 'me'
   else if (str === 'market') mobileTab.value = 'skills'

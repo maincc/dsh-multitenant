@@ -153,6 +153,51 @@ describe('永久挂起·cleanup 豁免', () => {
   })
 })
 
+describe('永久挂起·限时豁免（2026-12-10 补丁：挂机户不被额度击毙）', () => {
+  beforeEach(() => {
+    Object.keys(userService.state.swtcUsers || {}).forEach((a) => {
+      delete userService.state.swtcUsers[a]
+    })
+    userService.state.usageLimit = { enabled: true, dailyMinutes: 120, checkIntervalMs: 60000 }
+    userService.state.usages = {}
+    vi.spyOn(userService, '_saveState').mockResolvedValue(undefined)
+    vi.spyOn(dockerService, 'stopContainer').mockResolvedValue(undefined)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('挂起 + 用量远超限额 → 限时检查不停它（否则 24h 常驻goal落空）', async () => {
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    userService.state.swtcUsers[ADDR] = {
+      port: 31000,
+      lastSeenAt: Date.now(),
+      containerStatus: 'running',
+      keepAlive: true,
+    }
+    userService.state.usages[ADDR] = { date: today, ms: 300 * 60000, minutes: 300 }
+    await userService.checkUsageLimitAndStop()
+    expect(dockerService.stopContainer).not.toHaveBeenCalled()
+    expect(userService.state.swtcUsers[ADDR].containerStatus).toBe('running')
+  })
+
+  it('没挂起的超限额户 → 照停（豁免是挂起的特权，不是普惠）', async () => {
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+    userService.state.swtcUsers[ADDR] = {
+      port: 31000,
+      lastSeenAt: Date.now(),
+      containerStatus: 'running',
+    }
+    userService.state.usages[ADDR] = { date: today, ms: 300 * 60000, minutes: 300 }
+    expect(() => userService.ensureUsageAllowed(ADDR)).toThrow(/已达上限/)
+    // 挂起后同用量直接放行（启动前闸的豁免面）
+    userService.state.swtcUsers[ADDR].keepAlive = true
+    expect(() => userService.ensureUsageAllowed(ADDR)).not.toThrow()
+    delete userService.state.swtcUsers[ADDR].keepAlive
+    await userService.checkUsageLimitAndStop()
+    expect(dockerService.stopContainer).toHaveBeenCalled()
+    expect(userService.state.swtcUsers[ADDR].containerStatus).toBe('stopped')
+  })
+})
+
 describe('永久挂起·记账契约', () => {
   it('keepAlive 系四字段都在 USER_OWNED_FIELDS 白名单（漏登=$unset 抹账判例复发面）', () => {
     for (const f of ['keepAlive', 'keepAliveReason', 'keepAliveAt', 'keepAliveBy']) {

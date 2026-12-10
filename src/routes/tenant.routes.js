@@ -283,7 +283,9 @@ export async function handleTenantRoutes(req, res, path, url) {
       limit === null ||
       !Number.isFinite(limit) ||
       limit <= 0 ||
-      credentialService.isExemptSync(address)
+      credentialService.isExemptSync(address) ||
+      // 永久挂起（方案 C 补丁）：限时已豁免，展示口径同闸（不倒数假剩余）
+      user.keepAlive === true
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
     res.end(
       JSON.stringify({

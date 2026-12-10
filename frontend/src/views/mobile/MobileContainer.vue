@@ -131,6 +131,56 @@
             </button>
           </div>
 
+          <!-- 永久挂起（方案 C 移动端）：豁免闲置回收，理由必填供管理员审阅 -->
+          <div class="ka-card" :class="{ 'ka-on': userInfo.keepAlive }">
+            <template v-if="userInfo.keepAlive">
+              <div class="ka-head">
+                <span class="ka-badge">🧘 已挂起</span>
+                <span class="ka-meta">
+                  {{ userInfo.keepAliveAt ? new Date(userInfo.keepAliveAt).toLocaleString() : '' }}
+                  <template v-if="userInfo.keepAliveBy === 'admin'">· 管理员代挂</template>
+                </span>
+              </div>
+              <div class="ka-reason">{{ userInfo.keepAliveReason }}</div>
+              <button class="btn btn-g ka-btn" @click="clearKeepAlive">解除挂起</button>
+            </template>
+            <template v-else-if="!keepAliveEditing">
+              <div class="ka-head">
+                <span class="ka-title">🧘 永久挂起</span>
+              </div>
+              <div class="ka-desc">
+                容器有定时任务/常驻职责时申请：平台不再自动停止或销毁本容器。理由必填，供管理员审阅。
+              </div>
+              <button
+                class="btn btn-p ka-btn"
+                :disabled="!connected"
+                @click="keepAliveEditing = true"
+              >
+                申请永久挂起
+              </button>
+            </template>
+            <template v-else>
+              <div class="ka-head"><span class="ka-title">申请永久挂起</span></div>
+              <textarea
+                v-model="keepAliveReason"
+                class="ka-input"
+                rows="2"
+                maxlength="200"
+                placeholder="例：每天凌晨 3 点有数据汇总定时任务，停容器会导致任务丢失"
+              ></textarea>
+              <div class="ka-row">
+                <button
+                  class="btn btn-p ka-btn"
+                  :disabled="!keepAliveReason.trim() || keepAliveBusy"
+                  @click="submitKeepAlive"
+                >
+                  {{ keepAliveBusy ? '提交中…' : '提交挂起' }}
+                </button>
+                <button class="btn btn-g ka-btn" @click="keepAliveEditing = false">取消</button>
+              </div>
+            </template>
+          </div>
+
           <!-- 危险操作 -->
           <button class="btn btn-r" @click="resetContainer">🗑 重置容器（删除数据）</button>
 
@@ -851,6 +901,11 @@ async function loadUserInfo() {
       tierLabel: containerRes.data.tierLabel || '基础',
       status: containerRes.data.status || 'unknown',
       stats: containerRes.data.stats || null,
+      // 永久挂起（方案 C 移动端补全 2026-12-10）：桌面卡同源字段，显式映射别漏
+      keepAlive: containerRes.data.keepAlive === true,
+      keepAliveReason: containerRes.data.keepAliveReason || '',
+      keepAliveAt: containerRes.data.keepAliveAt || null,
+      keepAliveBy: containerRes.data.keepAliveBy || 'user',
     }
     connected.value = true
   } catch (e) {
@@ -1007,6 +1062,52 @@ async function stopContainer() {
   } catch (e) {
     console.error('停止失败:', e)
     toast('停止失败: ' + (e.response?.data?.error || e.message))
+  }
+}
+
+// ---- 永久挂起（方案 C 移动端补全 2026-12-10，桌面 UserTabContainer 同语义）----
+const keepAliveEditing = ref(false)
+const keepAliveReason = ref('')
+const keepAliveBusy = ref(false)
+
+async function submitKeepAlive() {
+  const reason = keepAliveReason.value.trim()
+  if (!reason || keepAliveBusy.value) return
+  keepAliveBusy.value = true
+  try {
+    const address = userInfo.value.address
+    const r = await axios.post(`/api/user/${address}/keep-alive`, { action: 'set', reason })
+    toast(
+      r.data.booted === false
+        ? '已挂起；容器正在拉起，稍候刷新'
+        : '已永久挂起：容器不会再被闲置回收',
+    )
+    keepAliveEditing.value = false
+    keepAliveReason.value = ''
+    await loadUserInfo()
+  } catch (e) {
+    toast('挂起失败: ' + (e.response?.data?.error || e.message))
+  } finally {
+    keepAliveBusy.value = false
+  }
+}
+
+async function clearKeepAlive() {
+  if (
+    !(await askConfirm({
+      message: '解除后容器将在再次空闲满阈值后被自动停止/销毁，定时任务会随之中断。确认解除？',
+      danger: true,
+      confirmLabel: '解除挂起',
+    }))
+  )
+    return
+  try {
+    const address = userInfo.value.address
+    await axios.post(`/api/user/${address}/keep-alive`, { action: 'clear' })
+    toast('已解除挂起，恢复正常的闲置回收节奏')
+    await loadUserInfo()
+  } catch (e) {
+    toast('解除失败: ' + (e.response?.data?.error || e.message))
   }
 }
 
@@ -1727,5 +1828,72 @@ async function unpublishSkill(skillName) {
 .ms-submit {
   width: 100%;
   margin-top: 4px;
+}
+
+/* 永久挂起卡（方案 C 移动端） */
+.ka-card {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.06);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+.ka-card.ka-on {
+  background: rgba(16, 185, 129, 0.1);
+}
+.ka-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ka-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+.ka-badge {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0d9668;
+  background: rgba(16, 185, 129, 0.14);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.ka-meta {
+  font-size: 12px;
+  opacity: 0.65;
+}
+.ka-reason {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--m-text-dim, #666);
+  word-break: break-all;
+}
+.ka-desc {
+  margin-top: 6px;
+  font-size: 12.5px;
+  opacity: 0.75;
+  line-height: 1.5;
+}
+.ka-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  padding: 8px 10px;
+  font-size: 13.5px;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+}
+.ka-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ka-btn {
+  flex: 1;
 }
 </style>
