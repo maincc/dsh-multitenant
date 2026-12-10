@@ -4,6 +4,7 @@
  */
 
 import { join, resolve } from 'node:path'
+import http from 'node:http'
 import {
   mkdirSync,
   statSync,
@@ -423,6 +424,8 @@ export class UserService {
     console.log(
       `[restart] ${address} container restarted successfully (gateway :${port} -> :${internalPort})`,
     )
+    // 版本应用/管理台重启可能带进围栏断层（换镜像=换代际），同点冒烟
+    this._verifyTenantFence(address, internalPort)
     return { ok: true, address, port, status: 'restarted' }
   }
 
@@ -1249,6 +1252,9 @@ export class UserService {
     }
     delete this.state.swtcUsers[address].stoppedAt
     await this._saveState()
+    // ④ 发布冒烟（12-10 围栏自检刀）：创建/重建链当场验对外 Host 过容器围栏，
+    //    不等用户踩（league 403 断层曾让用户连撞一天而平台日志全绿）
+    this._verifyTenantFence(address, internalPort)
     return port
   }
 
@@ -2067,6 +2073,84 @@ export class UserService {
    * 必须绑定的那个值（本机访问时返回 null = 不显式列入 trustedHosts）。
    * @returns {string|null}
    */
+  /**
+   * 发布时冒烟·租户围栏自检（12-10 刀，league 403 断层的事后防线）：
+   * 从网关视角用**真实对外 authority** 打一发 /api 探针——403+`forbidden`
+   * =容器 Host 围栏在拒外部域名。该断层（镜像把 trustedHosts 注入源从
+   * webRuntime 挪到 webStartup）曾让用户连踩一天而平台日志全绿；本探针把
+   * 同型故障从"用户踩到"提前到"发布/重启当场可见"。
+   * 纪律：
+   *  - 用 http.request 而非 fetch——Node fetch 会吞自定义 Host 头
+   *    （check-rpc.mjs 三坑判例之二，Host 一变围栏就白测）。
+   *  - 401/404/303/200 全算过（围栏在路由认证之前，拒状只有 403 forbidden；
+   *    打到不存在的 /api/__fence_probe__ 也恰说明 Host 关已经放行）。
+   *  - 纯环回入口（无模板无 publicHost）没有此病形态，跳过防噪音。
+   *  - 只**可见化**不阻断（宁可漏报不误杀健康租户）：warn + 录像 + 台账
+   *    fenceDeniedAt/fenceDeniedHost；探针恢复通过时自动销账。
+   */
+  async _verifyTenantFence(address, internalPort) {
+    try {
+      const user = this.state.swtcUsers?.[address]
+      const port = user?.port
+      if (!port || !internalPort) return 'skip'
+      const authority = tenantAuthority(port) || this.externalAuthority(port)
+      if (!authority || /^127\.|^localhost|^::1/i.test(authority)) return 'skip'
+      const probe = await new Promise((resolveProbe) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: internalPort,
+            path: '/api/__fence_probe__',
+            method: 'POST',
+            headers: { Host: authority, 'content-type': 'application/json' },
+            timeout: 5000,
+          },
+          (res) => {
+            let body = ''
+            res.on('data', (c) => {
+              if (body.length < 128) body += c
+            })
+            res.on('end', () => resolveProbe({ status: res.statusCode, body }))
+          },
+        )
+        req.on('error', () => resolveProbe(null))
+        req.on('timeout', () => {
+          req.destroy()
+          resolveProbe(null)
+        })
+        req.end('{}')
+      })
+      if (!probe) return 'unknown'
+      const denied = probe.status === 403 && /forbidden/i.test(probe.body)
+      if (denied) {
+        console.warn(
+          `[fence] ${address.slice(0, 12)}… 对外 Host "${authority}" 被容器围栏拒（403 forbidden）——` +
+            'trustedHosts 注入又断了？核对 patch 的 web-runtime/connection 双节与镜像代际，该租户用户进容器将撞 forbidden',
+        )
+        user.fenceDeniedAt = Date.now()
+        user.fenceDeniedHost = authority
+        await this._saveState()
+        dataService.logOperation('tenant_fence_denied', {
+          address,
+          operator: 'system',
+          authority,
+          status: probe.status,
+        })
+        return 'denied'
+      }
+      if (user.fenceDeniedAt) {
+        delete user.fenceDeniedAt
+        delete user.fenceDeniedHost
+        await this._saveState()
+        console.log(`[fence] ${address.slice(0, 12)}… 围栏探针恢复通过，销账`)
+      }
+      return 'ok'
+    } catch (err) {
+      console.warn(`[fence] ${address.slice(0, 12)}… 探针自身异常（忽略）：`, err.message)
+      return 'error'
+    }
+  }
+
   externalAuthority(port) {
     const PUBLIC_HOST = process.env.PUBLIC_HOST || CONFIG.server.publicHost
     if (!PUBLIC_HOST || ['127.0.0.1', 'localhost'].includes(PUBLIC_HOST.toLowerCase())) {

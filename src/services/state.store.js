@@ -48,6 +48,9 @@ export const USER_OWNED_FIELDS = [
   'keepAliveReason',
   'keepAliveAt',
   'keepAliveBy',
+  // 围栏冒烟销账位（12-10 刀）：丢了下轮探针会重写，入册为稳
+  'fenceDeniedAt',
+  'fenceDeniedHost',
 ]
 
 const DEFAULT_STATE = () => ({

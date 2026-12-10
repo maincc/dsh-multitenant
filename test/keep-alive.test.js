@@ -13,7 +13,7 @@
  * 隔离同 cleanup.test.js 判例：清历史用户 + mock 销毁调用，绝不碰真 Docker。
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userService } from '../src/services/user.service.js'
 import { dockerService } from '../src/services/docker.service.js'
 import { dataService } from '../src/services/data.service.js'
@@ -195,6 +195,71 @@ describe('永久挂起·限时豁免（2026-12-10 补丁：挂机户不被额度
     await userService.checkUsageLimitAndStop()
     expect(dockerService.stopContainer).toHaveBeenCalled()
     expect(userService.state.swtcUsers[ADDR].containerStatus).toBe('stopped')
+  })
+})
+
+import http2 from 'node:http'
+
+describe('围栏冒烟探针（12-10 刀）', () => {
+  let server = null
+  let mode = 'deny'
+
+  beforeAll(async () => {
+    server = http2.createServer((req, res) => {
+      req.resume() // 必须排空 POST body，否则 'end' 不触发（探针干等的真因）
+      req.on('end', () => {
+        if (mode === 'deny') {
+          res.writeHead(403, { 'cache-control': 'no-store' })
+          res.end('forbidden')
+        } else {
+          res.writeHead(401)
+          res.end('unauthorized')
+        }
+      })
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  })
+  afterAll(() => server?.close())
+  beforeEach(() => {
+    Object.keys(userService.state.swtcUsers || {}).forEach((a) => {
+      delete userService.state.swtcUsers[a]
+    })
+    vi.spyOn(userService, '_saveState').mockResolvedValue(undefined)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const internalPort = () => server.address().port
+
+  it('对外 Host 被 403 forbidden 拒 → denied：台账留痕 + Host 记名', async () => {
+    mode = 'deny'
+    userService.state.swtcUsers[ADDR] = { port: 31000, containerStatus: 'running' }
+    vi.spyOn(userService, 'externalAuthority').mockReturnValue('tenant.example.test:8550')
+    const r = await userService._verifyTenantFence(ADDR, internalPort())
+    expect(r).toBe('denied')
+    const u = userService.state.swtcUsers[ADDR]
+    expect(u.fenceDeniedAt).toBeGreaterThan(0)
+    expect(u.fenceDeniedHost).toBe('tenant.example.test:8550')
+  })
+
+  it('401（围栏已过差登录态）→ ok 且自动销旧账', async () => {
+    mode = 'allow'
+    userService.state.swtcUsers[ADDR] = {
+      port: 31000,
+      containerStatus: 'running',
+      fenceDeniedAt: 1,
+      fenceDeniedHost: 'x',
+    }
+    vi.spyOn(userService, 'externalAuthority').mockReturnValue('tenant.example.test:8550')
+    const r = await userService._verifyTenantFence(ADDR, internalPort())
+    expect(r).toBe('ok')
+    expect(userService.state.swtcUsers[ADDR].fenceDeniedAt).toBeUndefined()
+  })
+
+  it('纯环回入口（无对外 authority）→ skip，不打探针不写账', async () => {
+    userService.state.swtcUsers[ADDR] = { port: 31000, containerStatus: 'running' }
+    vi.spyOn(userService, 'externalAuthority').mockReturnValue('127.0.0.1:31000')
+    expect(await userService._verifyTenantFence(ADDR, internalPort())).toBe('skip')
+    expect(userService.state.swtcUsers[ADDR].fenceDeniedAt).toBeUndefined()
   })
 })
 
